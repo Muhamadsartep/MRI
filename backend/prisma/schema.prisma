@@ -1,0 +1,175 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  // Emit "./x.js" imports so the compiled client runs under plain Node ESM (`node dist/index.js`).
+  importFileExtension = "js"
+}
+
+// The connection string comes from env("DATABASE_URL"), configured in prisma.config.ts (Prisma 7).
+datasource db {
+  provider = "postgresql"
+}
+
+// Enum-like string columns (validated in the API layer, see src/domain.ts):
+//   modality:      "MRI" | "CT"
+//   urgency:       "ROUTINE" | "STAT"
+//   status:        "PENDING" | "REPORTED" | "PRINTED"
+//   paymentStatus: "PAID" | "UNPAID" | "PARTIAL"
+model Case {
+  id               String    @id @default(cuid())
+  patientName      String
+  patientAge       Int?
+  patientGender    String?
+  modality         String
+  bodyPart         String
+  urgency          String    @default("ROUTINE")
+  status           String    @default("PENDING")
+  referringDoctor  String?
+  orthancStudyId   String?
+  /// One case per DICOM study: pushes and ZIP uploads of the same study update the same row.
+  studyInstanceUid String?   @unique
+  studyDescription String?
+  seriesCount      Int?
+  instanceCount    Int?
+  /// Hospital / clinic patient id (the DICOM PatientID for pushed studies).
+  patientCode      String?
+  patientPhone     String?
+  /// "DICOM_PUSH" (Orthanc auto-push) | "ZIP_UPLOAD" (staff upload)
+  source           String    @default("ZIP_UPLOAD")
+  examCatalogId    String?
+  examCatalog      ExamCatalog? @relation(fields: [examCatalogId], references: [id], onDelete: SetNull)
+  clinicalNotes    String?
+  reportText       String?
+  doctorName       String?
+  /** List price of the exam in IQD. */
+  price            Int       @default(0)
+  /** Absolute discount in IQD, subtracted from `price`. */
+  discount         Float     @default(0)
+  /** What the patient pays: price - discount. */
+  finalPrice       Float     @default(0)
+  paymentStatus    String    @default("PAID")
+  /// Amount actually collected so far (IQD). PAID => finalPrice, UNPAID => 0, PARTIAL => 0..finalPrice (kept in sync by the API).
+  paidAmount       Float     @default(0)
+  createdAt        DateTime  @default(now())
+  reportedAt       DateTime?
+  /** Set the moment the report is signed; the report text is immutable afterwards (use addendums). */
+  lockedAt         DateTime?
+  /// Unguessable URL-safe token behind the public QR verification page (/report/:token).
+  reportToken      String?   @unique
+  addendums        CaseAddendum[]
+  attachments      CaseAttachment[]
+  /// Radiologist this study is assigned to. Null = unassigned pool (any doctor may read it).
+  assignedDoctorId String?
+  assignedDoctor   User?     @relation("DoctorCases", fields: [assignedDoctorId], references: [id], onDelete: SetNull)
+  /// The user who signed (locked) the report; drives the signature/stamp and medical title on the A4 print and QR page.
+  signedById       String?
+  signedBy         User?     @relation("SignedCases", fields: [signedById], references: [id], onDelete: SetNull)
+
+  // Worklist queries: newest first, by day, by status, and "my cases" per doctor.
+  @@index([createdAt, id])
+  @@index([assignedDoctorId, status])
+  @@index([assignedDoctorId, createdAt, id])
+  @@index([status, createdAt, id])
+  @@index([doctorName])
+  @@index([patientCode])
+  @@index([patientPhone])
+  // Substring worklist search (including the displayed case-id suffix when patientCode is absent).
+  @@index([patientName(ops: raw("gin_trgm_ops")), patientCode(ops: raw("gin_trgm_ops")), patientPhone(ops: raw("gin_trgm_ops")), referringDoctor(ops: raw("gin_trgm_ops")), id(ops: raw("gin_trgm_ops"))], type: Gin, map: "Case_worklist_search_idx")
+  // Reference checks before deleting an Orthanc study or detaching an exam.
+  @@index([orthancStudyId])
+  @@index([examCatalogId])
+}
+
+/** Post-sign-off notes appended to a locked report. */
+model CaseAddendum {
+  id         String   @id @default(cuid())
+  caseId     String
+  case       Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  text       String
+  doctorId   String?
+  doctorName String
+  createdAt  DateTime @default(now())
+
+  @@index([caseId])
+}
+
+/** An internal referral, request or prior document stored outside Orthanc. */
+model CaseAttachment {
+  id           String   @id @default(cuid())
+  caseId       String
+  case         Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  originalName String
+  storedName   String   @unique
+  mimeType     String
+  sizeBytes    Int
+  uploadedById String?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@index([caseId])
+}
+
+model ReportTemplate {
+  id       String @id @default(cuid())
+  title    String
+  modality String
+  content  String
+}
+
+// role: "STAFF" | "DOCTOR" | "ADMIN" (validated in the API layer, see src/domain.ts)
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  fullName     String
+  role         String
+  /** Deactivated accounts cannot sign in and their sessions stop working immediately. */
+  active       Boolean  @default(true)
+  /** Bumped on password reset / role change / deactivation to invalidate existing login cookies. */
+  tokenVersion Int      @default(0)
+  createdAt    DateTime @default(now())
+  /// Studies assigned to this radiologist.
+  assignedCases Case[]  @relation("DoctorCases")
+  /// Signature / stamp image file name inside `${DATA_DIR}/signatures/` (never a path); null = none uploaded.
+  signaturePath String?
+  /// Printed under the signature, e.g. "Consultant Radiologist".
+  medicalTitle  String?
+  /// Reports this user signed (Case.signedById).
+  signedCases   Case[]    @relation("SignedCases")
+  uploadedAttachments CaseAttachment[]
+}
+
+/** Append-only trail of security- and clinically-relevant actions. */
+model AuditLog {
+  id         String   @id @default(cuid())
+  /** Null for events with no authenticated user (e.g. a failed sign-in). */
+  userId     String?
+  /** Display name, or the attempted username for failed sign-ins. */
+  userName   String
+  userRole   String?
+  /** e.g. CASE_CREATED, REPORT_SIGNED, CASE_PRINTED, STUDY_DOWNLOADED, USER_UPDATED, BRANDING_UPDATED, LOGIN_FAILED */
+  action     String
+  targetType String?
+  targetId   String?
+  /** JSON-encoded extra context (never contains secrets). */
+  details    String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt, id])
+  @@index([action, createdAt, id])
+  @@index([userId])
+}
+
+// modality: "MRI" | "CT" | "XRAY"
+model ExamCatalog {
+  id           String   @id @default(cuid())
+  name         String
+  modality     String
+  defaultPrice Float
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  cases        Case[]
+
+  @@unique([name, modality])
+}

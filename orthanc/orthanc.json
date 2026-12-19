@@ -1,0 +1,24 @@
+{
+  "BuiltinDecoderTranscoderOrder": "After",
+  "TranscodeDicomProtocol": true,
+
+  "DicomAet": "ORTHANC",
+  "DicomPort": 4242,
+  "DicomCheckCalledAet": true,
+  "DicomCheckModalityHost": false,
+  "DicomAlwaysAllowEcho": true,
+  "DicomAlwaysAllowStore": true,
+  "UnknownSopClassAccepted": false,
+  "StableAge": 5,
+  "LuaScripts": ["/etc/orthanc/orthanc-webhook.lua"],
+
+  "StorageCompression": true,
+
+  "PostgreSQL": {
+    "EnableIndex": true,
+    "EnableStorage": false,
+    "EnableSsl": false,
+    "Lock": false,
+    "IndexConnectionsCount": 10
+  }
+}

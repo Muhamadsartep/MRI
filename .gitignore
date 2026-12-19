@@ -1,0 +1,31 @@
+node_modules/
+dist/
+.env
+*.log
+
+# Orthanc storage
+orthanc-db/
+
+# Backend
+backend/*.db
+backend/*.db-journal
+backend/src/generated/
+backend/uploads/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+
+backend/data/
+postgres-data/
+orthanc-db-legacy/
+node_modules/
+.env
+backend/.env
+frontend/.env
+MRI.zip
+*.zip
+orthanc-db/
+backend/data/
+dist/

@@ -1,0 +1,219 @@
+import { CloudUpload, RefreshCw, Search, Wallet, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useConfirm } from "../../components/ConfirmDialog";
+import { Pager } from "../../components/Pager";
+import { useToast } from "../../components/Toast";
+import { WorklistDateFilters } from "../../components/WorklistDateFilters";
+import { useCases } from "../../hooks/useCases";
+import { useDoctors } from "../../hooks/useDoctors";
+import { useShowShiftSummary } from "../../hooks/useShowShiftSummary";
+import { useUploadQueue } from "../../hooks/useUploadQueue";
+import { useWorklistPageSize, useWorklistSort } from "../../hooks/useWorklistPreferences";
+import { deleteCase, getErrorMessage } from "../../lib/api";
+import type { UploadCaseWithAttachmentsInput } from "../../lib/attachments";
+import type { DateFilter } from "../../lib/dateFilter";
+import type { CaseSummary } from "../../types/case";
+import { CaseDetailsModal } from "./CaseDetailsModal";
+import { CasesTable } from "./CasesTable";
+import { PrintPreviewModal } from "./PrintPreviewModal";
+import { ReceiptModal } from "./ReceiptModal";
+import { ShiftSummaryModal } from "./ShiftSummaryModal";
+import { UploadModal } from "./UploadModal";
+
+const POLL_MS = 15_000;
+
+export function StaffView() {
+  const toast = useToast();
+  const confirm = useConfirm();
+  // The worklist opens on today's studies; "All dates" is one click away.
+  const [dateFilter, setDateFilter] = useState<DateFilter>({ kind: "today" });
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const { pageSize, setPageSize } = useWorklistPageSize("staff");
+  const { sort, toggleSort } = useWorklistSort({ key: "receivedAt", dir: "desc" });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(searchInput.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const { cases, total, page, totalPages, setPage, loading, liveSearch, error, refresh, upsert, remove } = useCases({
+    pollMs: POLL_MS,
+    dateFilter,
+    search,
+    pageSize,
+    sortBy: sort.key,
+    sortDir: sort.dir,
+  });
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [printing, setPrinting] = useState<CaseSummary | null>(null);
+  const [editing, setEditing] = useState<CaseSummary | null>(null);
+  const [receipt, setReceipt] = useState<CaseSummary | null>(null);
+  const [shiftOpen, setShiftOpen] = useState(false);
+  const showShiftSummary = useShowShiftSummary();
+  useEffect(() => {
+    if (!showShiftSummary) setShiftOpen(false);
+  }, [showShiftSummary]);
+
+  // The queue lives here (not in the modal) so closing the modal never cancels an upload.
+  const queue = useUploadQueue({
+    onCompleted: (created) => {
+      upsert(created);
+      toast.success(
+        created.deduplicated ? `${created.patientName}: merged into existing study` : `${created.patientName}: study stored`,
+      );
+      void refresh(true);
+    },
+    onFailed: (job, message) => {
+      const short = message.length > 110 ? `${message.slice(0, 110)}…` : message;
+      toast.error(`${job.input.patientName}: upload failed. ${short}`);
+    },
+  });
+
+  function handleSubmit(input: UploadCaseWithAttachmentsInput) {
+    queue.enqueue(input);
+    setUploadOpen(false);
+  }
+
+  const filterActive = dateFilter.kind !== "all" || search !== "";
+  const doctors = useDoctors();
+  const doctorNames = useMemo(() => Object.fromEntries(doctors.map((d) => [d.id, d.fullName])), [doctors]);
+
+  async function handleDelete(c: CaseSummary) {
+    const ok = await confirm({
+      title: "Delete study?",
+      message: `${c.patientName} · ${c.modality} ${c.bodyPart}. The record, images and attachments are removed. This cannot be undone.`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!ok) return;
+    try {
+      await deleteCase(c.id);
+      remove(c.id);
+      toast.success(`${c.patientName}: deleted`);
+      void refresh(true);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  }
+
+  const uploadingCount = queue.jobs.filter((j) => j.state !== "error").length;
+  const failedCount = queue.jobs.length - uploadingCount;
+
+  return (
+    <div className="mx-auto w-full max-w-[96rem] space-y-3 p-3 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-baseline gap-3">
+          <h1 className="text-base font-semibold">Worklist</h1>
+          <p className="num text-xs text-slate-500 dark:text-slate-400">
+            {total} {total === 1 ? "study" : "studies"}
+            {uploadingCount > 0 && ` · ${uploadingCount} uploading`}
+            {failedCount > 0 && ` · ${failedCount} failed`}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <RefreshCw size={15} aria-hidden="true" />
+            Refresh
+          </button>
+          {showShiftSummary && <button
+            type="button"
+            onClick={() => setShiftOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Wallet size={15} />
+            Shift summary
+          </button>}
+          <button
+            type="button"
+            onClick={() => setUploadOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-700"
+          >
+            <CloudUpload size={15} />
+            New study
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-start gap-2 border-y border-slate-200 py-2 dark:border-slate-800">
+        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-slate-300 bg-white px-2.5 focus-within:ring-1 focus-within:ring-sky-600 sm:min-w-72 sm:flex-none dark:border-slate-700 dark:bg-slate-950">
+          <Search size={16} aria-hidden="true" className="shrink-0 text-slate-500" />
+          <input
+            type="text"
+            aria-label="Search patients and studies"
+            placeholder="Search name, ID, phone…"
+            maxLength={200}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            className="min-w-0 flex-1 py-1.5 text-sm outline-none"
+          />
+          {searchInput && (
+            <button type="button" aria-label="Clear search" onClick={() => { setSearchInput(""); setSearch(""); }} className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">
+              <X size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <WorklistDateFilters value={dateFilter} onChange={setDateFilter} />
+      </div>
+
+      {error && cases.length > 0 && (
+        <p className="rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+          Refresh failed: {error}
+        </p>
+      )}
+
+      <CasesTable
+        cases={cases}
+        uploads={queue.jobs}
+        loading={loading}
+        liveSearch={liveSearch}
+        error={error}
+        filtered={filterActive}
+        sort={sort}
+        onSort={toggleSort}
+        onPrint={setPrinting}
+        onEdit={setEditing}
+        onReceipt={setReceipt}
+        onDelete={(c) => void handleDelete(c)}
+        doctorNames={doctorNames}
+        onRetryUpload={queue.retry}
+        onDismissUpload={queue.dismiss}
+      />
+      <Pager
+        page={page} pageSize={pageSize} totalPages={totalPages} total={total} shown={cases.length}
+        onPage={setPage} onPageSize={setPageSize} loading={loading} quiet={liveSearch}
+      />
+
+      {uploadOpen && <UploadModal onClose={() => setUploadOpen(false)} onSubmit={handleSubmit} />}
+      {editing && (
+        <CaseDetailsModal
+          key={editing.id}
+          caseRecord={cases.find((x) => x.id === editing.id) ?? editing}
+          onClose={() => setEditing(null)}
+          onAttachmentsChanged={(attachmentCount) => {
+            const current = cases.find((x) => x.id === editing.id) ?? editing;
+            const updated = { ...current, attachmentCount };
+            setEditing(updated);
+            upsert(updated);
+          }}
+          onSaved={(updated) => {
+            setEditing(updated);
+            upsert(updated);
+            void refresh(true);
+          }}
+        />
+      )}
+      {receipt && (
+        <ReceiptModal caseRecord={cases.find((x) => x.id === receipt.id) ?? receipt} onClose={() => setReceipt(null)} />
+      )}
+      {showShiftSummary && shiftOpen && <ShiftSummaryModal onClose={() => setShiftOpen(false)} />}
+      {printing && (
+        <PrintPreviewModal caseId={printing.id} onClose={() => setPrinting(null)} onPrinted={() => void refresh(true)} />
+      )}
+    </div>
+  );
+}

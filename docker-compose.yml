@@ -1,0 +1,45 @@
+name: ris
+
+services:
+  # PostgreSQL 17 runs natively on the host (not in Docker), so there is deliberately no postgres service here.
+  orthanc:
+    image: orthancteam/orthanc:latest
+    container_name: ris-orthanc
+    restart: unless-stopped
+    ports:
+      # Loopback only: Orthanc has no authentication, so the LAN must reach it solely through the backend's
+      # login-protected proxy (/ohif, /dicom-web, /wado).
+      - "127.0.0.1:8042:8042" # HTTP / REST / DICOMweb / OHIF
+      - "4242:4242" # DICOM (C-STORE, C-FIND, ...)
+    environment:
+      ORTHANC__NAME: "RIS_PACS"
+      ORTHANC__AUTHENTICATION_ENABLED: "false"
+      ORTHANC__DICOM_WEB__ENABLE: "true"
+      ORTHANC__OHIF__ENABLED: "true"
+      ORTHANC__OHIF__DATA_SOURCE: "dicom-web"
+      ORTHANC__REMOTE_ACCESS_ALLOWED: "true"
+      # Image-level plugin toggles used by orthancteam/orthanc entrypoint
+      DICOM_WEB_PLUGIN_ENABLED: "true"
+      OHIF_PLUGIN_ENABLED: "true"
+      # Orthanc's DICOM *index* lives in PostgreSQL (database orthanc_index on the host's PostgreSQL 17), while the
+      # DICOM files stay on local disk (./orthanc-db). EnableIndex/EnableStorage are set in orthanc/orthanc.json;
+      # the connection settings come from the root .env (ORTHANC_PG_*). The password has no default on purpose.
+      POSTGRESQL_PLUGIN_ENABLED: "true"
+      ORTHANC__POSTGRESQL__HOST: "${ORTHANC_PG_HOST:-host.docker.internal}"
+      ORTHANC__POSTGRESQL__PORT: "${ORTHANC_PG_PORT:-5432}"
+      ORTHANC__POSTGRESQL__DATABASE: "${ORTHANC_PG_DB:-orthanc_index}"
+      ORTHANC__POSTGRESQL__USERNAME: "${ORTHANC_PG_USER:-ris}"
+      ORTHANC__POSTGRESQL__PASSWORD: "${ORTHANC_PG_PASSWORD:?Set ORTHANC_PG_PASSWORD in the root .env}"
+      # Auto-push webhook (see orthanc/orthanc-webhook.lua). The secret must equal the backend's
+      # ORTHANC_WEBHOOK_SECRET: put it in a root .env file next to this compose file.
+      BACKEND_WEBHOOK_URL: "${BACKEND_WEBHOOK_URL:-http://host.docker.internal:3001/api/dicom/webhook}"
+      ORTHANC_WEBHOOK_SECRET: "${ORTHANC_WEBHOOK_SECRET:-ris-dev-webhook-secret-change-me}"
+    extra_hosts:
+      # Lets the container reach the backend running on the host (built in on Docker Desktop, needed on Linux).
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./orthanc-db:/var/lib/orthanc/db
+      # Extra settings are merged with the ORTHANC__* environment above: transcoding, StableAge, LuaScripts,
+      # StorageCompression (lossless zlib of stored files) and the PostgreSQL index switches.
+      - ./orthanc/orthanc.json:/etc/orthanc/ris.json:ro
+      - ./orthanc/orthanc-webhook.lua:/etc/orthanc/orthanc-webhook.lua:ro

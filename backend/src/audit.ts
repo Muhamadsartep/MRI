@@ -1,10 +1,13 @@
 import type { Request } from "express";
 import { prisma } from "./db.js";
+import { clientIp } from "./services/clientIp.js";
 
 /** Actions written to the audit trail (the column is free text; this list drives the admin filter). */
 export const AUDIT_ACTIONS = [
   "LOGIN",
   "LOGIN_FAILED",
+  /** An address or username was locked out by the brute-force protection (written once per lockout). */
+  "LOGIN_BLOCKED",
   "CASE_CREATED",
   "REPORT_SIGNED",
   "ADDENDUM_ADDED",
@@ -45,7 +48,8 @@ interface AuditEvent {
  */
 export async function logAudit(req: Request, event: AuditEvent): Promise<void> {
   const actor = event.actor ?? (req.user ? { id: req.user.id, name: req.user.fullName, role: req.user.role } : null);
-  await writeAudit(actor, req.ip ?? null, event);
+  // `req.ip` follows the TRUST_PROXY setting; clientIp() makes it safe to store (a real IP, IPv4-mapped form unwrapped).
+  await writeAudit(actor, clientIp(req), event);
 }
 
 /** Same as {@link logAudit} for events that have no HTTP request (scheduled jobs). */

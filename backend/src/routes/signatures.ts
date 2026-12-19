@@ -5,6 +5,7 @@ import { requireRole } from "../auth.js";
 import { prisma } from "../db.js";
 import { signatureUrlFor } from "../domain.js";
 import { HttpError } from "../errors.js";
+import { requireId } from "../services/ids.js";
 import {
   MAX_SIGNATURE_BYTES,
   removeSignatureFile,
@@ -21,9 +22,7 @@ const upload = multer({
 });
 
 function targetId(req: Request): string {
-  const id = req.params["id"];
-  if (typeof id !== "string" || id === "") throw new HttpError(400, "Invalid user id");
-  return id;
+  return requireId(req.params["id"], "Invalid user id");
 }
 
 /** ADMIN: any radiologist. DOCTOR: only their own profile. Runs before the upload is parsed. */

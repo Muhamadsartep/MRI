@@ -1,5 +1,8 @@
 import "dotenv/config";
 import path from "node:path";
+import { resolveCorsOrigins } from "./services/corsOrigins.js";
+import { parseCookieSecure, parseCspMode } from "./services/securityHeaders.js";
+import { parseTrustProxy } from "./services/trustProxy.js";
 
 function required(name: string, fallback?: string): string {
   const value = process.env[name] ?? fallback;
@@ -29,13 +32,18 @@ if (isProduction && (orthancWebhookSecret === DEV_WEBHOOK_SECRET || orthancWebho
   throw new Error("ORTHANC_WEBHOOK_SECRET must be a non-default secret of at least 16 characters in production.");
 }
 
-const corsOrigin = required("CORS_ORIGIN", "http://localhost:5173");
-const extraOrigins = (process.env["EXTRA_CORS_ORIGINS"] ?? "")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
-
-const corsOrigins: string[] = [...new Set(["http://localhost:5173", corsOrigin, ...extraOrigins])];
+/** Production allows only explicitly configured origins (none by default: one hostname serves UI and API). */
+const cors = resolveCorsOrigins(process.env["CORS_ORIGIN"], process.env["EXTRA_CORS_ORIGINS"], isProduction);
+if (isProduction && cors.localOrigins.length > 0) {
+  console.warn(
+    `[config] CORS allows a local-machine origin in production (${cors.localOrigins.join(", ")}). Remove it from ` +
+      "CORS_ORIGIN / EXTRA_CORS_ORIGINS unless a development front end really must call this server.",
+  );
+}
+const cookieSecure = parseCookieSecure(process.env["COOKIE_SECURE"]);
+if (isProduction && cookieSecure === "never") {
+  console.warn("[config] COOKIE_SECURE=false in production: the login cookie is never marked Secure, even over HTTPS.");
+}
 const nasRetention = Number(process.env["NAS_BACKUP_RETENTION_DAYS"]);
 
 /** Whole-millisecond env value inside [min, max]; anything else (unset, junk, out of range) falls back safely. */
@@ -46,6 +54,11 @@ function boundedMs(name: string, fallback: number, min: number, max: number): nu
 
 export const config = {
   port: Number(required("PORT", "3001")),
+  /**
+   * Express `trust proxy` (see services/trustProxy.ts). Default `false` = the socket address is the client, so a
+   * forged X-Forwarded-For header changes nothing. Set `1` behind Nginx or a Cloudflare Tunnel on the same machine.
+   */
+  trustProxy: parseTrustProxy(process.env["TRUST_PROXY"]),
   databaseUrl: required("DATABASE_URL", "postgresql://ris:ris_dev_password@localhost:5432/ris?schema=public"),
   /** Writable folder for small runtime files (branding.json, signatures/, last-backup.json). */
   dataDir: path.resolve(process.cwd(), required("DATA_DIR", "data")),
@@ -77,9 +90,15 @@ export const config = {
   orthancIndexDb: (process.env["ORTHANC_PG_DB"] ?? "").trim() || "orthanc_index",
   /** Shared secret Orthanc sends in the X-Webhook-Secret header when it pushes a stable study. */
   orthancWebhookSecret,
-  corsOrigin,
-  /** Browser origins allowed to call the API with credentials. */
-  corsOrigins,
+  /** Browser origins allowed to call the API with credentials: exact origins only, never a wildcard. */
+  corsOrigins: cors.origins,
+  /**
+   * Session cookie Secure flag (and HSTS): "auto" (default) = exactly when the request came over HTTPS, so plain-HTTP
+   * LAN access keeps working; "always" = COOKIE_SECURE=true; "never" = COOKIE_SECURE=false. See services/securityHeaders.ts.
+   */
+  cookieSecure,
+  /** Content-Security-Policy mode: "enforce" (default), "report-only" (violations are only logged by the browser) or "off". */
+  cspMode: parseCspMode(process.env["CSP_MODE"]),
   jwtSecret,
   isProduction,
 } as const;

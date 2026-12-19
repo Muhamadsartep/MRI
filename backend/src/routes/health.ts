@@ -1,11 +1,10 @@
-import axios from "axios";
+import axios, { isAxiosError } from "axios";
 import { Router } from "express";
 import { config } from "../config.js";
 import { prisma } from "../db.js";
 
-type ServiceStatus =
-  | { ok: true; details?: Record<string, unknown> }
-  | { ok: false; error: string };
+/** Public and unauthenticated: only "up or down" and a coarse reason, never versions, ports or raw error text. */
+type ServiceStatus = { ok: true } | { ok: false; error: string };
 
 interface HealthResponse {
   status: "ok" | "degraded";
@@ -17,27 +16,26 @@ interface HealthResponse {
   };
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+/**
+ * Raw errors mention hosts, ports, database and user names, so they must not leave the server through a public
+ * endpoint. The signed-in admin gets the detailed probe from `GET /api/admin/system-stats`.
+ */
+function reason(service: string, err: unknown): string {
+  const code = isAxiosError(err) ? err.code : (err as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ECONNABORTED" || code === "ETIMEDOUT" || code === "ERR_CANCELED") return `${service} did not respond in time`;
+  if (isAxiosError(err) && err.response) return `${service} returned an error`;
+  return `${service} is unreachable`;
 }
 
 async function checkOrthanc(): Promise<ServiceStatus> {
   try {
-    const { data } = await axios.get<Record<string, unknown>>(`${config.orthancUrl}/system`, {
+    await axios.get(`${config.orthancUrl}/system`, {
       timeout: 3000,
       signal: AbortSignal.timeout(3000), // hard wall-clock cap, even if Orthanc trickles bytes
     });
-    return {
-      ok: true,
-      details: {
-        name: data["Name"],
-        version: data["Version"],
-        dicomAet: data["DicomAet"],
-        dicomPort: data["DicomPort"],
-      },
-    };
+    return { ok: true };
   } catch (err) {
-    return { ok: false, error: errorMessage(err) };
+    return { ok: false, error: reason("Orthanc", err) };
   }
 }
 
@@ -46,7 +44,7 @@ async function checkDatabase(): Promise<ServiceStatus> {
     await prisma.$queryRaw`SELECT 1`;
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: errorMessage(err) };
+    return { ok: false, error: reason("Database", err) };
   }
 }
 

@@ -51,15 +51,15 @@ test("ZIP upload temp-file lifecycle", { skip }, async (t) => {
       res.setHeader("Content-Type", "application/json");
       if (req.method === "POST" && req.url === "/instances") {
         if (orthancMode === "fail") return res.writeHead(500).end(JSON.stringify({ Message: "mock failure" }));
-        return res.end(JSON.stringify([{ ID: "instance-1", ParentStudy: "study-1" }]));
+        return res.end(JSON.stringify([{ ID: "instance-1", ParentStudy: "aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee" }]));
       }
-      if (req.url === "/studies/study-1") {
+      if (req.url === "/studies/aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee") {
         return res.end(JSON.stringify({
-          ID: "study-1",
+          ID: "aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee",
           MainDicomTags: { StudyInstanceUID: `1.2.826.${randomBytes(6).readUIntBE(0, 6)}`, StudyDescription: "Mock" },
         }));
       }
-      if (req.url === "/studies/study-1/statistics") return res.end(JSON.stringify({ CountSeries: 1, CountInstances: 1 }));
+      if (req.url === "/studies/aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee/statistics") return res.end(JSON.stringify({ CountSeries: 1, CountInstances: 1 }));
       res.writeHead(404).end("{}");
     });
   });

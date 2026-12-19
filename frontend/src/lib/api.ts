@@ -346,7 +346,8 @@ export interface PublicReport {
   /** Display name stored at signing time (fallback when `signer` is missing). */
   signedBy: string | null;
   /** Signing radiologist with medical title and signature / stamp image; null for reports signed before this existed. */
-  signer: CaseSigner | null;
+  /** No user id on the public page: the signature image is addressed by the report token. */
+  signer: Omit<CaseSigner, "id"> | null;
   lockedAt: string;
   createdAt: string;
 }

@@ -109,7 +109,7 @@ export interface CaseSigner {
   id: string;
   fullName: string;
   medicalTitle: string | null;
-  /** Same-origin, unauthenticated image URL (cache-busted with `?v=`); null when no signature was uploaded. */
+  /** Same-origin image URL (login required; cache-busted with `?v=`); null when no signature was uploaded. */
   signatureUrl: string | null;
 }
 

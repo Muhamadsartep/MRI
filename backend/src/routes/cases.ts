@@ -21,6 +21,7 @@ import { prisma } from "../db.js";
 import { HttpError, isUniqueViolation } from "../errors.js";
 import type { ExamCatalog, Prisma } from "../generated/prisma/client.js";
 import { examPrice } from "../services/exams.js";
+import { requireId } from "../services/ids.js";
 import { lockAttachmentCase, removeAttachmentFile } from "../services/caseAttachments.js";
 import { deleteStudyFromOrthanc, openStudyArchive, uploadZipToOrthanc } from "../services/orthanc.js";
 import { ensureUploadDir, removeTempFile, uploadDir } from "../services/tempFiles.js";
@@ -154,11 +155,22 @@ async function getCaseOr404(id: string) {
   return found;
 }
 
-/** The `:id` route parameter (typed loosely because a middleware precedes the handler). */
+/** The `:id` route parameter (typed loosely because a middleware precedes the handler), shape-checked before any query. */
 export function caseId(req: Request): string {
-  const id = req.params["id"];
-  if (typeof id !== "string" || id === "") throw new HttpError(400, "Invalid case id");
-  return id;
+  return requireId(req.params["id"], "Invalid case id");
+}
+
+/**
+ * Reception and billing data (prices, payment state, patient phone, the public report token) is not part of reading
+ * a study. A radiologist never receives it, even though the same case record serves the reception screens.
+ */
+const DOCTOR_HIDDEN_FIELDS = ["price", "discount", "finalPrice", "paymentStatus", "paidAmount", "patientPhone", "reportToken"] as const;
+
+export function forRole<T extends object>(user: { role: string } | undefined, record: T): T {
+  if (user?.role !== "DOCTOR") return record;
+  const copy = { ...record } as Record<string, unknown>;
+  for (const field of DOCTOR_HIDDEN_FIELDS) delete copy[field];
+  return copy as T;
 }
 
 export const casesRouter: Router = Router();
@@ -302,7 +314,8 @@ casesRouter.get("/", requireRole("STAFF", "DOCTOR", "ADMIN"), async (req, res) =
     return { ...meta, items: rows.map(serializeCaseWithAttachmentCount) };
   }, { isolationLevel: "RepeatableRead" });
 
-  res.json({ ...result, cases: result.items, limit: result.pageSize });
+  const items = result.items.map((row) => forRole(req.user, row));
+  res.json({ ...result, items, cases: items, limit: result.pageSize });
 });
 
 casesRouter.get("/:id", requireRole("STAFF", "DOCTOR", "ADMIN"), async (req, res) => {
@@ -310,7 +323,7 @@ casesRouter.get("/:id", requireRole("STAFF", "DOCTOR", "ADMIN"), async (req, res
   const found = await prisma.case.findUnique({ where: { id }, include: withAttachmentCount });
   if (!found) throw new HttpError(404, `Case ${id} not found`);
   assertDoctorAccess(req, found);
-  res.json(serializeCaseWithAttachmentCount(found));
+  res.json(forRole(req.user, serializeCaseWithAttachmentCount(found)));
 });
 
 // Staff corrections: billing and identity fields, including on cases that arrived by DICOM auto-push.
@@ -465,7 +478,7 @@ casesRouter.get("/:id/priors", requireRole("DOCTOR", "ADMIN"), async (req, res) 
   const priors = candidates.filter(
     (c) => (code !== "" && c.patientCode?.trim() === code) || (phone !== "" && normalizeName(c.patientName) === name),
   );
-  res.json(priors.map(withOhifUrl));
+  res.json(priors.map((prior) => forRole(req.user, withOhifUrl(prior))));
 });
 
 /** Makes a string safe for use inside a quoted Content-Disposition filename. */
@@ -544,7 +557,7 @@ const signReport: RequestHandler = async (req, res) => {
     targetId: updated.id,
     details: { patientName: updated.patientName, doctorName: updated.doctorName, lockedAt: now.toISOString() },
   });
-  res.json(withOhifUrl(updated));
+  res.json(forRole(req.user, withOhifUrl(updated)));
 };
 casesRouter.patch("/:id/report", requireRole("DOCTOR", "ADMIN"), signReport);
 casesRouter.put("/:id/report", requireRole("DOCTOR", "ADMIN"), signReport);
@@ -568,7 +581,7 @@ casesRouter.post("/:id/addendums", requireRole("DOCTOR", "ADMIN"), async (req, r
     targetId: existing.id,
     details: { patientName: existing.patientName, addendumId: addendum.id, characters: body.text.length },
   });
-  res.status(201).json(withOhifUrl(await getCaseOr404(existing.id)));
+  res.status(201).json(forRole(req.user, withOhifUrl(await getCaseOr404(existing.id))));
 });
 
 casesRouter.patch("/:id/print", requireRole("STAFF", "ADMIN"), async (req, res) => {

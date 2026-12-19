@@ -100,7 +100,7 @@ test("Orthanc down, hung or stalling never crashes the backend or touches non-PA
     data: { username, fullName: "Resilience Test", role: "ADMIN", passwordHash: await bcrypt.hash(password, 10) },
   });
   const linked = await prisma.case.create({
-    data: { patientName: "Resilience Patient", modality: "MRI", bodyPart: "Brain", orthancStudyId: "study-resilience" },
+    data: { patientName: "Resilience Patient", modality: "MRI", bodyPart: "Brain", orthancStudyId: "aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee" },
   });
 
   let logs = "";

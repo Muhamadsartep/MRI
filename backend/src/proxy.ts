@@ -3,7 +3,10 @@ import { createProxyMiddleware } from "http-proxy-middleware";
 import type { ServerResponse } from "node:http";
 import { AUTH_COOKIE, requireRole } from "./auth.js";
 import { config } from "./config.js";
+import { HttpError } from "./errors.js";
+import { checkProxyRequest } from "./services/proxyPolicy.js";
 import { formatError } from "./services/safeLog.js";
+import { hardenUpstreamHeaders } from "./services/securityHeaders.js";
 
 /** URL prefixes served by Orthanc (OHIF viewer + DICOMweb + WADO) through this server. */
 export const ORTHANC_PROXY_PREFIXES = ["/ohif", "/dicom-web", "/wado"] as const;
@@ -48,7 +51,10 @@ export function orthancProxy(): RequestHandler {
         if (rest === "") proxyReq.removeHeader("cookie");
         else proxyReq.setHeader("cookie", rest);
       },
-      proxyRes: (proxyRes) => {
+      proxyRes: (proxyRes, req) => {
+        // The proxy copies Orthanc's headers over ours: drop the ones we own (CSP for /ohif, nosniff, framing,
+        // referrer, HSTS) plus `Server`/`X-Powered-By`, which would reveal the PACS software.
+        hardenUpstreamHeaders(proxyRes.headers, new URL(req.url ?? "/", "http://placeholder").pathname);
         // Keep redirects on our origin instead of leaking http://localhost:8042.
         const location = proxyRes.headers["location"];
         if (typeof location === "string" && location.startsWith(config.orthancUrl)) {
@@ -81,8 +87,18 @@ export function orthancProxy(): RequestHandler {
     // `authorize` rejects with an HttpError (401/403); hand that to the error handler.
     Promise.resolve(
       authorize(req, res, (err?: unknown) => {
-        if (err) next(err);
-        else Promise.resolve(proxy(req, res, next)).catch(next);
+        if (err) {
+          next(err);
+          return;
+        }
+        // Signed in with an allowed role: now confine WHAT may be asked of Orthanc (services/proxyPolicy.ts).
+        const verdict = checkProxyRequest(req.method, req.url, req.user?.role ?? "");
+        if (!verdict.ok) {
+          if (verdict.allow) res.setHeader("Allow", verdict.allow);
+          next(new HttpError(verdict.status, verdict.message));
+          return;
+        }
+        Promise.resolve(proxy(req, res, next)).catch(next);
       }),
     ).catch(next);
   };

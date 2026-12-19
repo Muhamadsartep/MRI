@@ -5,6 +5,7 @@ import { config } from "./config.js";
 import { prisma } from "./db.js";
 import { isRole, signatureUrlFor, type Role } from "./domain.js";
 import { HttpError } from "./errors.js";
+import { useSecureCookie } from "./services/securityHeaders.js";
 
 export const AUTH_COOKIE = "ris_token";
 const TOKEN_TTL = "7d";
@@ -59,14 +60,15 @@ export function signToken(user: { id: string; tokenVersion: number }): string {
 }
 
 /**
- * `Secure` only when the browser reached us over HTTPS (directly, or via a TLS-terminating proxy such
- * as a Cloudflare tunnel). A Secure cookie would be dropped on plain http://localhost:3001.
+ * Always `HttpOnly` (scripts cannot read the session) and `SameSite=Lax` (not sent on cross-site POST/PUT/DELETE,
+ * which is the CSRF defence; Strict would also drop the cookie when a clinician follows a link to a viewer or
+ * worklist URL from a chat or e-mail). `Secure` follows COOKIE_SECURE: by default exactly when the browser reached
+ * us over HTTPS (directly, or through a TLS-terminating proxy), because a Secure cookie is dropped by the browser on
+ * plain `http://<lan-ip>:3001`; `COOKIE_SECURE=true` forces it for HTTPS-only deployments.
+ * The same options are used to set and to clear the cookie, otherwise the browser would not remove it.
  */
 function cookieOptions(req: Request): CookieOptions {
-  const forwardedProto = req.headers["x-forwarded-proto"];
-  const viaHttps =
-    req.secure || (typeof forwardedProto === "string" && forwardedProto.split(",")[0]?.trim() === "https");
-  return { httpOnly: true, sameSite: "lax", secure: viaHttps, path: "/" };
+  return { httpOnly: true, sameSite: "lax", secure: useSecureCookie(config.cookieSecure, req), path: "/" };
 }
 
 export function setAuthCookie(req: Request, res: Response, token: string): void {

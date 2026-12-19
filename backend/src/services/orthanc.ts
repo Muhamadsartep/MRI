@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { pipeline, Transform, type Readable } from "node:stream";
 import { config } from "../config.js";
 import { HttpError } from "../errors.js";
+import { isOrthancId } from "./ids.js";
 
 interface OrthancInstanceResult {
   ID: string;
@@ -96,6 +97,16 @@ export function destroyWhenIdle(source: Readable, idleMs: number): Readable {
   return watched;
 }
 
+/**
+ * Orthanc ids go straight into REST paths (`/studies/<id>/archive`, `DELETE /studies/<id>`). They come from the database,
+ * which is filled by Orthanc itself or by the webhook, but nothing but a real id (five groups of eight hex digits) may
+ * ever be interpolated: `..` or an encoded slash would otherwise address another Orthanc resource.
+ */
+function orthancStudyPath(orthancStudyId: string): string {
+  if (!isOrthancId(orthancStudyId)) throw new HttpError(404, "The imaging study reference of this case is not valid.");
+  return `${config.orthancUrl}/studies/${orthancStudyId}`;
+}
+
 /** A clean 502 for the client; the operator-side detail (including the Orthanc URL) goes to the server log only. */
 function upstreamError(action: string, err: unknown): HttpError {
   const reason = describeError(err);
@@ -109,10 +120,11 @@ function upstreamError(action: string, err: unknown): HttpError {
  * Orthanc failures are surfaced as 404 (study missing) or 502 (anything else).
  */
 export async function openStudyArchive(orthancStudyId: string): Promise<Readable> {
+  const studyUrl = orthancStudyPath(orthancStudyId); // a malformed reference is a 404, not an Orthanc failure
   let res;
   try {
     res = await orthancHttp.get<Readable>(
-      `${config.orthancUrl}/studies/${encodeURIComponent(orthancStudyId)}/archive`,
+      `${studyUrl}/archive`,
       {
         responseType: "stream",
         // Idle limit, not a total one: a download may take minutes, but a stalled Orthanc is cut off.
@@ -141,7 +153,7 @@ export async function openStudyArchive(orthancStudyId: string): Promise<Readable
  */
 export async function deleteStudyFromOrthanc(orthancStudyId: string): Promise<boolean> {
   try {
-    await orthancHttp.delete(`${config.orthancUrl}/studies/${encodeURIComponent(orthancStudyId)}`, {
+    await orthancHttp.delete(orthancStudyPath(orthancStudyId), {
       ...deadline(Math.min(config.orthancTransferTimeoutMs, 30_000)),
       validateStatus: (s) => (s >= 200 && s < 300) || s === 404,
     });
@@ -187,7 +199,8 @@ export async function uploadZipToOrthanc(filePath: string, sizeBytes: number): P
   }
 
   try {
-    const { data } = await orthancHttp.get<OrthancStudy>(`${config.orthancUrl}/studies/${first.ParentStudy}`, {
+    const studyUrl = orthancStudyPath(first.ParentStudy);
+    const { data } = await orthancHttp.get<OrthancStudy>(studyUrl, {
       ...deadline(config.orthancMetadataTimeoutMs),
     });
     const studyInstanceUid = data.MainDicomTags.StudyInstanceUID;
@@ -196,7 +209,7 @@ export async function uploadZipToOrthanc(filePath: string, sizeBytes: number): P
     }
     const stats = await orthancHttp
       .get<{ CountSeries?: number; CountInstances?: number }>(
-        `${config.orthancUrl}/studies/${first.ParentStudy}/statistics`,
+        `${studyUrl}/statistics`,
         { ...deadline(config.orthancMetadataTimeoutMs) },
       )
       .then((r) => r.data)

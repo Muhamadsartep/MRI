@@ -5,8 +5,11 @@ import { logAudit } from "../audit.js";
 import { config } from "../config.js";
 import { prisma } from "../db.js";
 import { cleanDicomName, mapDicomModality, newReportToken, normalizePhone } from "../domain.js";
-import { HttpError, isUniqueViolation } from "../errors.js";
+import { HttpError, isUniqueViolation, RateLimitError } from "../errors.js";
+import { requestKey } from "../services/clientIp.js";
 import { examPrice, matchExam } from "../services/exams.js";
+import { isOrthancId } from "../services/ids.js";
+import { FailureLimiter } from "../services/rateLimit.js";
 
 export const AUTO_PUSH_ACTOR = { id: null, name: "Orthanc DICOM Auto-Push", role: null } as const;
 
@@ -27,7 +30,8 @@ const count = z.preprocess(
 
 const webhookSchema = z.object({
   studyInstanceUid: z.string().trim().min(1).max(128),
-  orthancStudyId: text(100),
+  /** Interpolated into Orthanc REST paths later (download, delete), so only a genuine Orthanc id is accepted. */
+  orthancStudyId: text(100).refine((v) => v === undefined || isOrthancId(v), "orthancStudyId is not a valid Orthanc id"),
   patientName: text(300),
   patientId: text(100),
   patientAge: count,
@@ -64,8 +68,15 @@ function normalizeGender(v: string | undefined): string | undefined {
   }
 }
 
+/** Wrong-secret attempts: 10 per minute per address, then that address is refused for a minute. Correct calls never count. */
+const badSecrets = new FailureLimiter(10, 60_000);
+
 function requireWebhookSecret(req: Request): void {
+  const address = requestKey(req);
+  const blocked = badSecrets.check(address);
+  if (blocked.limited) throw new RateLimitError("Too many invalid webhook attempts.", blocked.retryAfterSec);
   if (!secretMatches(req.get("x-webhook-secret"))) {
+    badSecrets.fail(address);
     throw new HttpError(401, "Invalid or missing X-Webhook-Secret.");
   }
 }

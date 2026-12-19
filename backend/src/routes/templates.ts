@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { modalitySchema } from "../domain.js";
 import { HttpError } from "../errors.js";
+import { requireId } from "../services/ids.js";
 
 const templateBodySchema = z.object({
   title: z.string().trim().min(1, "title is required").max(200),
@@ -13,9 +14,7 @@ const templateBodySchema = z.object({
 const templatePatchSchema = templateBodySchema.partial().refine((v) => Object.keys(v).length > 0, "Nothing to update");
 
 function templateId(req: Request): string {
-  const id = req.params["id"];
-  if (typeof id !== "string" || id === "") throw new HttpError(400, "Invalid template id");
-  return id;
+  return requireId(req.params["id"], "Invalid template id");
 }
 
 async function assertExists(id: string): Promise<void> {

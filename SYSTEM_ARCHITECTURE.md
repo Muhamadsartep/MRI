@@ -82,7 +82,7 @@ files stay on local disk (`EnableStorage: false`, below). Back it up with `pg_du
 | What | Where | Notes |
 |---|---|---|
 | **DICOM binaries** (all images) | `orthanc-db/` at the repo root, mounted into the container as `/var/lib/orthanc/db` | Owned by Orthanc. **Losslessly compressed** (`"StorageCompression": true` ⇒ zlib; savings depend on the modality; measured 2.1 GB → 0.7 GB on the clinic's first 9 studies). Pixel data is unchanged, no diagnostic loss; downloads/ZIPs/viewer return the original DICOM transparently. Compression applies to files stored **after** it was enabled. **Not** included in the JSON backup — back this folder up separately (and `orthanc_index` with it). Git-ignored. The backend only measures it (`ORTHANC_STORAGE_DIR`, default `../orthanc-db`) for the Admin storage card; if the folder isn't visible to the backend it falls back to Orthanc's own `/statistics` figure. The backend only measures it (`ORTHANC_STORAGE_DIR`, default `../orthanc-db`) for the Admin storage card; if the folder isn't visible to the backend it falls back to Orthanc's own `/statistics` figure. |
-| **Radiologist signature / stamp images** | `${DATA_DIR}/signatures/<userId>-<base36 timestamp>.(png\|jpg)` (default `backend/data/signatures/`, git-ignored) | One file per user; `User.signaturePath` stores **only the file name**. PNG/JPG only (verified by magic bytes, not by the client's MIME type), ≤ 2 MB. Written atomically (temp + rename); replacing/removing a signature deletes the old file. Served read-only through `GET /api/public/signatures/:userId` (§6.12). **Not** included in the JSON backup (which keeps only the file name) — back this folder up with `branding.json`. |
+| **Radiologist signature / stamp images** | `${DATA_DIR}/signatures/<userId>-<base36 timestamp>.(png\|jpg)` (default `backend/data/signatures/`, git-ignored) | One file per user; `User.signaturePath` stores **only the file name**. PNG/JPG only (verified by magic bytes, not by the client's MIME type), ≤ 2 MB. Written atomically (temp + rename); replacing/removing a signature deletes the old file. Served read-only through `GET /api/public/signatures/:userId` (login required) and, for the public QR page, `GET /api/public/reports/:token/signature` (§6.12). **Not** included in the JSON backup (which keeps only the file name) — back this folder up with `branding.json`. |
 | **NAS backup status** | `DATA_DIR/last-backup.json` | Written atomically after every NAS backup run (§6.13): `lastRunAt`, `finishedAt`, `lastSuccessAt`, `status`, `durationMs`, `dbBackupSizeBytes`, `targetDir`, `triggeredBy`, `error`, `steps[]`. Excluded from the NAS copy of `data/`. |
 | **Internal case attachments** | `${DATA_DIR}/attachments/<uuid>.(jpg\|png\|webp\|pdf)` | Referral/request/prior files. Their metadata is in PostgreSQL; bytes are in the NAS `data/` mirror, not the JSON export. Upload staging uses `*.tmp` files, excluded from backup. Only authorized case users can access files (§6.15). |
 | **Clinic branding** (name, subtitle, address, phone, base64 logo, letterhead settings) | `DATA_DIR/branding.json` (default `backend/data/branding.json`, git-ignored) | Written atomically (temp file + rename). Missing file ⇒ built-in defaults (`DEFAULT_BRANDING`); a legacy file without the letterhead fields is read with defaults (`letterheadMode:"default"`, heights 30/22, no images). Letterhead fields: `letterheadMode` (`"default"\|"image"`), `headerImagePath`/`footerImagePath` (**file name only**, `string\|null`), `headerHeightMm` (default 30, clamped 15–60), `footerHeightMm` (default 22, clamped 10–45), `headerUpdatedAt`/`footerUpdatedAt` (ISO string\|null; they drive the `?v=` cache-buster). All read-modify-write cycles go through one in-process queue, so auto-saved settings and image uploads never overwrite each other. The JSON backup embeds a copy under `"branding"`. |
@@ -189,7 +189,7 @@ the attempted username for failed sign-ins), `userRole?`, `action`, `targetType?
 (JSON text; never secrets), `ipAddress?`, `createdAt`. Indexes: `[createdAt, id]`, `[action, createdAt, id]`,
 and `[userId]`. The compound indexes replace the single-column date and action indexes.
 
-Actions written today (`AUDIT_ACTIONS` in `backend/src/audit.ts`): `LOGIN`, `LOGIN_FAILED`, `CASE_CREATED`,
+Actions written today (`AUDIT_ACTIONS` in `backend/src/audit.ts`): `LOGIN`, `LOGIN_FAILED`, `LOGIN_BLOCKED`, `CASE_CREATED`,
 `REPORT_SIGNED`, `ADDENDUM_ADDED`, `CASE_UPDATED`, `CASE_PRINTED`, `CASE_DELETED`, `EXAM_CREATED`, `EXAM_UPDATED`,
 `EXAM_DELETED`, `STUDY_DOWNLOADED`, `USER_CREATED`, `USER_UPDATED`, `BRANDING_UPDATED`, `BACKUP_DOWNLOADED`,
 `SIGNATURE_UPDATED`, `SIGNATURE_REMOVED`, `ATTACHMENT_UPLOADED`, `ATTACHMENT_DELETED`,
@@ -236,15 +236,43 @@ templates. **Change the seeded passwords on any real installation.**
 ### 5.1 Login and session
 - `POST /api/auth/login` → bcrypt compare (a dummy hash is compared for unknown usernames so timing doesn't leak which
   users exist) → sets an **httpOnly JWT cookie `ris_token`** (HS256, 7-day expiry, `sameSite=lax`, `path=/`).
-- `Secure` flag is set only when the request arrived over HTTPS (`req.secure` or `X-Forwarded-Proto: https`), so the
-  cookie works both on `http://localhost:3001` and behind a Cloudflare tunnel / TLS reverse proxy. `trust proxy` is `1`.
+- **Cookie flags** (`auth.ts` `cookieOptions`, the same set for issuing and clearing): always `HttpOnly` and
+  `SameSite=Lax` (not `Strict`: a clinician opening a worklist/viewer link from a chat or e-mail must arrive signed in;
+  Lax already withholds the cookie from cross-site POST/PUT/DELETE). `Secure` follows **`COOKIE_SECURE`**:
+  `auto` (default) = exactly when the request came over HTTPS (`req.secure`, or `X-Forwarded-Proto: https` from a
+  TLS-terminating proxy), so `http://localhost:3001` and plain-HTTP LAN logins keep working while Nginx/Caddy/
+  Cloudflare Tunnel traffic is `Secure`; `true` = always `Secure` (+ HSTS) for HTTPS-only deployments, which plain-HTTP
+  clients can then no longer sign in to (browsers drop the cookie); `false` = never (a startup warning in production).
+  `NODE_ENV=production` alone does not force `Secure`, deliberately, so a clinic LAN served over HTTP is not locked out.
+- **Client IP / `trust proxy`** (`TRUST_PROXY`, parsed by `services/trustProxy.ts`, applied in `index.ts`): default
+  **`false`** (direct LAN) ⇒ `req.ip` is the socket address and `X-Forwarded-For` is ignored, so it cannot be forged.
+  Set `1` behind one proxy on the same machine (Nginx, Caddy, Cloudflare Tunnel), `2…` for a chain, `loopback` / an
+  IP-CIDR list, or `true` (trusts every hop; forgeable, logged as a warning). Invalid values stop startup. With a hop
+  count, a forged leftmost `X-Forwarded-For` entry is ignored. `services/clientIp.ts` makes the address safe to use:
+  IPv4-mapped IPv6 is unwrapped, non-IP values are rejected (never stored), and **IPv6 throttle keys use the /64**.
+  The same value feeds the throttles and `AuditLog.ipAddress`. The server logs a one-time hint if it sees
+  `X-Forwarded-For` while `TRUST_PROXY` is off (the usual "behind a proxy, forgot to set it" mistake).
 - **JWT payload**: `sub` = user id, `tv` = the user's `tokenVersion` at sign time.
 - **Immediate revocation via `tokenVersion`**: on **every request** `userFromToken` loads the user from the DB and
   rejects the token unless the user exists, is `active`, and `user.tokenVersion === tv`. `PATCH /api/users/:id`
   increments `tokenVersion` on password reset, role change, or (de)activation, so old cookies stop working at once
   (an admin editing themselves gets a fresh cookie so they stay signed in).
-- Brute-force protection: 10 failed logins per `IP|username` per 15 min (in-memory) ⇒ HTTP 429. Disabled accounts get
-  403 only after the correct password. Failed logins are audited.
+- **Login brute-force protection** (`services/loginThrottle.ts`, in memory, checked *before* any DB/bcrypt work), all
+  answering **429** `{ error }` with a **`Retry-After`** header (`RateLimitError`):
+  - **address guard:** 10 failed logins from one address (any usernames) ⇒ that address is blocked for 15 min. Only
+    *failures* count, so a clinic sharing one address is never locked out by its own successful logins;
+  - **username guard:** 5 consecutive failures for one username (from anywhere) ⇒ that username is locked for 15 min,
+    even for the correct password; a successful login resets the run; existing sessions are unaffected. It applies
+    identically to names that do not exist, so the response never reveals which accounts exist. (Trade-off: someone
+    can deliberately lock a known username for 15 min; the admin sees it as `LOGIN_BLOCKED`.);
+  - **flood guard:** at most 30 attempts per minute per address, whatever the outcome.
+  Unknown and known users take the same path (one bcrypt compare, a dummy hash for unknown names) and get the same
+  generic `401 "Invalid username or password."`. Disabled accounts get 403 only after the correct password.
+- **Audit trail for sign-ins:** every failed attempt writes `LOGIN_FAILED` (attempted username, real IP, and in the
+  admin-only `details` whether the username was unknown or the password wrong); the moment an address or username is
+  locked, one `LOGIN_BLOCKED` entry (`scope`: ip address / username) is written, not one per rejected request, so an
+  attack cannot flood the log. The password is never logged. Attempted usernames are stored only if they look like a
+  username (`[A-Za-z0-9._-]`, ≤ 50 chars), otherwise as `[invalid username, N chars]`.
 - `JWT_SECRET` ≥ 32 chars and a non-default `ORTHANC_WEBHOOK_SECRET` (≥ 16 chars) are **enforced when
   `NODE_ENV=production`**; in dev insecure defaults are used with a warning.
 
@@ -266,6 +294,14 @@ Applies only to `role === "DOCTOR"` (Staff and Admin see everything):
   to another radiologist). For an allowed case, a doctor's returned priors are restricted to their own assignments
   and the unassigned pool before patient matching. This is RIS authorization; the separate viewer proxy checks session
   and role, not study assignment (§5.4).
+- **Doctors never receive billing or contact data.** Every case payload returned to a `DOCTOR` (list, `GET /:id`,
+  priors, sign and addendum responses) goes through `forRole()` in `routes/cases.ts`, which drops `price`, `discount`,
+  `finalPrice`, `paymentStatus`, `paidAmount`, `patientPhone` and `reportToken`. STAFF and ADMIN payloads are unchanged.
+- **Path ids are validated, not trusted.** `services/ids.ts` `requireId()` accepts only `^[A-Za-z0-9_-]{1,64}$` for case,
+  attachment, user, template and exam ids (bad ⇒ 400, or 404 for attachments), so NUL bytes / `../` never reach
+  Prisma or the file system. Broken percent-encoding in a path (`/api/cases/%`) is a 400 `Malformed URL`, not a 500.
+- Known residual limits: `doctorName` on a signed report is free text typed by the signing radiologist (the real
+  signer is recorded separately in `signedById`); a DOCTOR may add addenda to unassigned-pool cases they can open.
 
 ### 5.4 Protected viewer / PACS proxy
 `orthancProxy()` (`backend/src/proxy.ts`) is mounted **before** every body parser and forwards these prefixes to
@@ -273,21 +309,71 @@ Applies only to `role === "DOCTOR"` (Staff and Admin see everything):
 `STAFF`/`DOCTOR`/`ADMIN` (else 401/403). The session cookie is stripped before forwarding to Orthanc, redirects
 pointing at Orthanc are rewritten to stay on our origin, and responses get `Cache-Control: private, no-cache` unless Orthanc already set one.
 If Orthanc is down the proxy answers 502 with a JSON error.
+After the login check, `services/proxyPolicy.ts` (`checkProxyRequest`) vets every request **before** it is forwarded,
+because Orthanc's REST API (delete patients, reset, modalities…) is one `..` away from `/ohif`:
+- the request target must be an origin-form path of ordinary URL characters; absolute URLs, backslashes, control
+  characters, empty segments, malformed `%` escapes and any segment that decodes to `.`/`..`/containing `/`, a backslash or NUL
+  (`/ohif/../studies/…`, `%2e%2e`, `..%2f`) ⇒ **400**, never forwarded;
+- read-only: `GET`/`HEAD` only. The single write the viewer legitimately makes, DICOMweb **STOW-RS**
+  (`POST /dicom-web/studies[/<uid>]`), is allowed for `DOCTOR`/`ADMIN` only (STAFF ⇒ 403); every other method/path ⇒
+  **405** with `Allow: GET, HEAD`, so reception cannot delete or alter studies behind the RIS finalized-case rules.
+- Orthanc study ids the RIS itself puts into Orthanc REST paths (download, delete, upload verification) must match
+  `^[0-9a-f]{8}(-[0-9a-f]{8}){4}$` (`isOrthancId`, enforced by the webhook and by `orthancStudyPath()`), so a tampered
+  `Case.orthancStudyId` can never be turned into another Orthanc path.
+Design limit: the proxy checks session and role, **not** which study a doctor opens, so a radiologist who knows a
+StudyInstanceUID can still view a study assigned to a colleague in the viewer (RIS routes do enforce assignment).
 **Orthanc itself runs with `AUTHENTICATION_ENABLED=false`**, so network isolation matters: the backend proxy is the
 only authenticated door, and port 8042 is published on `127.0.0.1` only (§2, §10.2).
 
 ### 5.5 Other protections
 - `/api/dicom/webhook` is unauthenticated by cookie but requires header **`X-Webhook-Secret`** (constant-time
-  SHA-256 + `timingSafeEqual` comparison).
-- Public QR endpoint is rate-limited (60 req/min/IP, in-memory), returns 404 for unknown/unsigned tokens, never
-  returns prices/ids/viewer access, and sets `X-Robots-Tag: noindex`. The SPA fallback adds `Referrer-Policy:
-  no-referrer` for `/report/*`.
+  SHA-256 + `timingSafeEqual` comparison). A missing, empty or wrong secret is always 401 (the secret is read from the
+  header only, never from the query string or body); `orthancStudyId` must be a genuine Orthanc id (else 400).
+- **Rate limits beyond login** (in memory, per client address, always with `Retry-After`; none of them touches the
+  worklist, the viewer proxy `/ohif` `/dicom-web` `/wado` or any authenticated clinical route):
+  `GET /api/public/reports/:token` 60 lookups/min **and** at most 15 lookups/min that find nothing (token guessing);
+  the public signature/letterhead images a report page loads have their own 300/min budget; password creation/reset
+  (`POST /api/users`, `PATCH /api/users/:id` with `password`) 20 per 15 min per signed-in admin; wrong
+  `X-Webhook-Secret` values 10/min per address (correct calls are never counted).
+- Public QR endpoint returns 404 for unknown/unsigned tokens, never
+  returns prices/ids/viewer access, and sets `X-Robots-Tag: noindex`. The SPA fallback adds `X-Robots-Tag: noindex` for
+  `/report/*` (the no-referrer policy now applies everywhere, see below).
+- **HTTP security headers** (`services/securityHeaders.ts`, first middleware in `index.ts`, so they also cover 401/404/
+  502 replies, static files and the proxied viewer traffic): `X-Powered-By` is disabled (`app.disable("x-powered-by")`);
+  `X-Content-Type-Options: nosniff`; `Referrer-Policy: no-referrer` (report URLs/QR tokens never leave in a Referer);
+  `X-Frame-Options: SAMEORIGIN` (plus CSP `frame-ancestors 'self'`: our own page may embed OHIF, no other site may
+  frame us); `Permissions-Policy` denying camera, microphone, geolocation, payment and USB; `Strict-Transport-Security:
+  max-age=31536000` (no `includeSubDomains`/`preload`) only when the cookie would be `Secure` (HTTPS request in `auto`,
+  or `COOKIE_SECURE=true`; never with `false`). Orthanc's own `Server`, `X-Powered-By`, framing, nosniff, referrer, HSTS
+  and (for `/ohif`) CSP headers are removed in the proxy so they can never override ours.
+- **Content-Security-Policy** (`CSP_MODE=enforce|report-only|off`, default `enforce`):
+  - *App document* (`index.html`, SPA fallback and `/index.html`): `default-src 'self'`; `script-src 'self'` plus the
+    SHA-256 of the inline theme bootstrap in `index.html`, computed from `frontend/dist/index.html` at startup (no
+    `'unsafe-inline'`, no eval); `style-src 'self' 'unsafe-inline'` (React `style` props, print/A4 preview, letterhead
+    backgrounds); `img-src 'self' data: blob:` (letterhead data URLs, attachment preview); `font-src 'self' data:`
+    (fonts are self-hosted by `@fontsource`); `connect-src 'self' blob:`; `frame-src 'self' blob:` (OHIF iframe, PDF
+    preview); `worker-src 'self' blob:`; `object-src 'self' blob:`; `base-uri`, `form-action`, `frame-ancestors 'self'`.
+    No `upgrade-insecure-requests` (it would break plain-HTTP LAN use). Verified against the built bundle: no eval, no
+    third-party origin in the HTML/CSS/JS. A Cloudflare feature that injects its own script (Web Analytics/RUM) would be
+    blocked and log a console violation; turn that feature off rather than loosening the policy.
+  - *Viewer* (`/ohif` and everything below it, including its web workers): `default-src 'self' data: blob:`,
+    `script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:`, `worker-src 'self' blob:`,
+    `img-src`/`connect-src`/`media-src` with `data:` and `blob:`, `object-src 'none'`, `base-uri`/`form-action`/
+    `frame-ancestors 'self'`. Deliberately tolerant on scripts (the OHIF bundle ships inside the floating
+    `orthancteam/orthanc:latest` image and cannot be audited from this repo) but it forbids every other origin, so
+    nothing can be sent to or loaded from outside. If a new Orthanc/OHIF build ever misbehaves, set
+    `CSP_MODE=report-only` (browser console shows the violations, nothing is blocked) and adjust `VIEWER_CSP`.
+  - `/dicom-web` and `/wado` (data, possibly an encapsulated PDF opened directly) and `/api/*` get no CSP.
+- **CORS** (`services/corsOrigins.ts`): exact origins only (`CORS_ORIGIN`, `EXTRA_CORS_ORIGINS`, normalized to
+  `scheme://host[:port]`). A wildcard, `null`, a path or a non-HTTP scheme stops the server at startup. In development
+  `http://localhost:5173` is added; in **production nothing is implicit** (single-origin deployment ⇒ no cross-origin
+  caller), and a configured local-machine origin triggers a startup warning. Requests from other origins receive no CORS
+  headers at all (not even `Allow-Credentials`), so `credentials: true` is never combined with `*`; `Vary: Origin` is always
+  set. The proxy (`/ohif`, `/dicom-web`, `/wado`) is mounted before CORS and is same-origin only.
 - Report immutability is enforced **server-side** (§6.3); signing uses a conditional `updateMany(lockedAt: null)` so
   two concurrent sign requests can't both win.
 - Deleting finalized reports is blocked for Staff (§8, `DELETE /api/cases/:id`).
 - Backups never include password hashes or `tokenVersion`.
-- CORS: `CORS_ORIGIN`, `http://localhost:5173`, and `EXTRA_CORS_ORIGINS` (comma list), with credentials.
-
 ---
 
 ## 6. DICOM & clinical workflows
@@ -363,8 +449,11 @@ Each printed report/receipt carries a QR code to `<origin>/report/<reportToken>`
 (outside all providers, lazy-loaded) calls **`GET /api/public/reports/:token`**, which returns clinic branding,
 patient name/age/sex/code, **`accession`**, modality/body part/study description, **`referringDoctor`**,
 **`clinicalHistory`**, `reportText`, addenda (`text`, `doctorName`, `createdAt`), `signedBy`, **`signer`**
-(`{id, fullName, medicalTitle, signatureUrl}` or `null`), `lockedAt`, `createdAt`. 404 unless the case is signed and
-has report text. The page shows: clinic logo/header, patient & accession box, clinical history, formatted report body
+(`{fullName, medicalTitle, signatureUrl}` or `null` — **no user id**; `signatureUrl` is
+`/api/public/reports/<token>/signature?v=<stamp>`), `lockedAt`, `createdAt`. The payload is an explicit allow-list: no
+prices/payment, phone, internal ids, `orthancStudyId`, `reportToken`, usernames, e-mails or password hashes. Tokens are
+192-bit `randomBytes(24)` base64url (32 chars); unsigned, unknown and malformed tokens are the same plain 404, and a
+miss counts against the guessing budget (§5.5). 404 unless the case is signed and has report text. The page shows: clinic logo/header, patient & accession box, clinical history, formatted report body
 (ALL-CAPS "LABEL:" lines rendered as headings), addenda, the signer's signature/stamp image, name, medical title, lock
 timestamp and a QR of the page URL. When the signer has no image the page prints the name/title only.
 
@@ -428,7 +517,9 @@ dialog) on PENDING rows of the Staff worklist.
   (accounting and referrals CSVs). There is no CSV endpoint.
 
 ### 6.10 System health, storage and backup
-- `GET /health` (public): API + database + Orthanc status; HTTP 200 `ok` or 503 `degraded`. The top bar's PACS dot
+- `GET /health` (public): API + database + Orthanc status; HTTP 200 `ok` or 503 `degraded`. Each service is only
+  `{ok:true}` or `{ok:false, error:"<Service> is unreachable|did not respond in time|returned an error"}` — never
+  versions, AET/ports, hosts or raw error text (those are in the ADMIN-only `system-stats`). The top bar's PACS dot
   polls it every 30 s.
 - `GET /api/admin/system-stats` (ADMIN): DB version/size/latency, Orthanc version/studies/series/instances/latency,
   storage folder size (cached 60 s, 8 s scan budget), disk free/total, app uptime/memory/node, and
@@ -486,12 +577,14 @@ before deleting the legacy folder. (Done on 2026-12-16: 9 studies / 1,409 instan
 - **Upload rules:** multipart field `file`; PNG or JPEG decided by **magic bytes** (`89 50 4E 47…` / `FF D8 FF`);
   ≤ 2 MB (multer limit ⇒ 413); anything else ⇒ 400. The file is stored as `DATA_DIR/signatures/<userId>-<ts>.png|jpg`
   and the previous file is deleted. Audited as `SIGNATURE_UPDATED` / `SIGNATURE_REMOVED`.
-- **Serving:** `GET /api/public/signatures/:userId` is public (the printed QR page has no session), read-only, shares the
-  public rate limiter (60 req/min/IP), validates the id (`^[A-Za-z0-9_-]{8,64}$`) and the stored file name
-  (`^[A-Za-z0-9_-]+\.(png|jpg)$`), sends `X-Content-Type-Options: nosniff` + `X-Robots-Tag: noindex`. URLs returned by
-  the API carry `?v=<file name>`: when `v` matches the current file the response is
-  `Cache-Control: public, max-age=31536000, immutable`; otherwise `public, no-cache` (ETag revalidation). 404 when the
-  user has no signature. Only the signature image is exposed — never the file name or any other user data.
+- **Serving:** the stamp is a forgery-sensitive image, so it is **not** served anonymously by user id.
+  `GET /api/public/signatures/:userId` **requires a login (any role)** — used by the A4 print view and settings inside
+  the app — and validates the id and the stored file name (`^[A-Za-z0-9_-]+\.(png|jpg)$`). The public QR page uses
+  `GET /api/public/reports/:token/signature`, which resolves the signer from the report token with the same rules as the
+  report (signed only, misses rate-limited, 404 otherwise). Both send `X-Content-Type-Options: nosniff` +
+  `X-Robots-Tag: noindex` and `Cache-Control: private` (`max-age=31536000, immutable` when `?v=` matches the current
+  file version, otherwise `no-cache`); the public URL's `v` is only the timestamp part so it never contains the user id.
+  Only the image is exposed — never the file name or any other user data.
 - **Where it appears:** `signer` on full case payloads (`withOhifUrl`), `medicalTitle`/`signatureUrl` on
   `/api/auth/me`, `/api/users`, and `signer` on the public report. The A4 report and public page render the
   `signedBy` account's image; if there is none they fall back to a typed cursive name + "VERIFIED" seal (A4 only).
@@ -587,7 +680,7 @@ frontend `components/Letterhead.tsx`, `views/admin/LetterheadSettings.tsx`, `vie
 - **Public payload:** `letterheadMode`, `headerHeightMm`, `footerHeightMm`, `headerImageUrl`, `footerImageUrl`
   (`/api/public/branding/<kind>?v=<epoch ms>` or `null`), `headerUpdatedAt`, `footerUpdatedAt`. File names are never exposed.
   `GET /api/branding` additionally returns `updatedAt`.
-- **Serving:** public, read-only `GET /api/public/branding/header|footer` shares the 60 req/min/IP limiter, sends
+- **Serving:** public, read-only `GET /api/public/branding/header|footer` uses the public image limiter (300 req/min/address, §5.5), sends
   `nosniff` and `X-Robots-Tag: noindex`, and supports ETag/Last-Modified. Current `?v` gets one-year immutable caching;
   otherwise `public, no-cache`. Unknown kind or no image ⇒ 404.
 - **Printing:** both Staff and public QR use the same `ReportSheet` component in a print-only portal outside the SPA
@@ -708,7 +801,7 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 | Method & path | Roles | Params / body | Notes |
 |---|---|---|---|
 | **`GET /api/cases`** | STAFF, DOCTOR, ADMIN | `page` (1), `pageSize` (25, clamped 10–100), `datePreset=today\|yesterday\|7days\|all`, `from`/`to` (inclusive Baghdad calendar days `YYYY-MM-DD`, either may be omitted), `search`, `sortBy=receivedAt\|createdAt\|patientName\|priority\|reportStatus\|billingStatus`, `sortDir=asc\|desc`, `status` (one/comma list), `scope=mine\|all` (DOCTOR), optional `view=summary\|counts` | `{items,total,page,pageSize,totalPages,statusCounts}`. Default rows still include `attachmentCount`, addenda, viewer URL and signer. `summary` returns table, billing and receipt fields plus `attachmentCount`; `counts` returns empty `items`/`cases` with the same metadata. Legacy date parameters and `cases`/`limit` aliases are unchanged; legacy `limit` accepts the same inputs but responses are now capped at 100 rows. |
-| `GET /api/cases/:id` | STAFF, DOCTOR, ADMIN | — | Doctor isolation applies. Includes `attachmentCount`. |
+| `GET /api/cases/:id` | STAFF, DOCTOR, ADMIN | — | Doctor isolation applies. Includes `attachmentCount`. For `DOCTOR` the billing/contact fields (`price`, `discount`, `finalPrice`, `paymentStatus`, `paidAmount`, `patientPhone`, `reportToken`) are omitted from this and every other doctor-facing case payload (§5.3). |
 | `POST /api/cases/upload` | STAFF, ADMIN | multipart: `file` (.zip ≤ 500 MB) + `patientName`*, `modality`*, `bodyPart`*, `patientAge`, `patientGender`, `urgency`, `clinicalNotes`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, `price`, `discount`, `paymentStatus`, `paidAmount`, **`assignedDoctorId`** | Upserts on `studyInstanceUid` (§6.2). 201/200 + `deduplicated`. |
 | `PATCH /api/cases/:id` | STAFF, ADMIN | any of `paymentStatus`, `paidAmount`, `discount`, `price`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, **`assignedDoctorId`** (`null` = unassign) | Billing/identity/assignment corrections. `reportText` is rejected. |
 | **`DELETE /api/cases/:id`** | STAFF, ADMIN | — | §6.8. Returns `{deleted, id, orthancDeleted}`. 403 for Staff on locked/non-PENDING cases. |
@@ -763,15 +856,16 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 | `DELETE /api/admin/branding/header`, `DELETE /api/admin/branding/footer` | ADMIN | Removes the image + file; idempotent 200 + branding payload. |
 | `GET /api/public/branding/header`, `GET /api/public/branding/footer` | public (rate-limited) | The letterhead image (§6.14); `?v=` cache-busting (immutable 1 y when current, else `no-cache`); 404 if none. |
 | `GET /api/public/reports/:token` | public (rate-limited) | §6.4. |
-| `GET /api/public/signatures/:userId` | public (rate-limited) | The signer's PNG/JPG stamp (§6.12); `?v=` cache-busting; 404 if none. |
+| `GET /api/public/reports/:token/signature` | public (rate-limited) | The signing radiologist's PNG/JPG stamp for a **signed** report, addressed by token (§6.12); `?v=` cache-busting; 404 otherwise. |
+| `GET /api/public/signatures/:userId` | any signed-in role | A radiologist's PNG/JPG stamp for the in-app A4 print/settings (§6.12); 401 anonymous; `?v=` cache-busting; 404 if none. |
 | `POST /api/users/:id/signature` | ADMIN (any DOCTOR/ADMIN), DOCTOR (own id only) | multipart `file` (PNG/JPG ≤ 2 MB). 201 `{id, medicalTitle, signatureUrl}`; 400 bad type/target role, 403, 413. |
 | `DELETE /api/users/:id/signature` | ADMIN, DOCTOR (own id only) | 200 `{id, medicalTitle, signatureUrl:null}`. |
-| `GET /health` | public | `{status, timestamp, services:{api, database, orthanc}}`; 200 or 503. |
+| `GET /health` | public | `{status, timestamp, services:{api, database, orthanc}}`, each `{ok}` / `{ok:false, error}` (coarse reason only); 200 or 503. |
 | `POST /api/dicom/webhook` | `X-Webhook-Secret` header | §6.1. Body fields as in §6.1 plus optional `assignedDoctorId`. |
-| `GET\|POST … /ohif/*`, `/dicom-web/*`, `/wado/*` | STAFF, DOCTOR, ADMIN (cookie) | Reverse proxy to Orthanc (§5.4). |
+| `GET\|HEAD … /ohif/*`, `/dicom-web/*`, `/wado/*`; `POST /dicom-web/studies` (STOW-RS) | STAFF, DOCTOR, ADMIN (cookie); STOW: DOCTOR, ADMIN | Reverse proxy to Orthanc (§5.4). Traversal ⇒ 400, other methods ⇒ 405, STOW by STAFF ⇒ 403. |
 
 ### 8.7 Server middleware order (matters)
-`compression` → `cookie-parser` → **Orthanc proxy** (must precede body parsers) → `cors` → `/api/branding` (own parser)
+`securityHeaders` → `compression` → `cookie-parser` → **Orthanc proxy** (must precede body parsers) → `cors` (allowed origins only) → `/api/branding` (own parser)
 → `express.json()` → `/health` → `/api/*` routers → static `frontend/dist` + SPA fallback → 404 → error handler.
 
 ---
@@ -783,11 +877,14 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `3001` | Listen port (VPS convention: `3005`). |
+| `TRUST_PROXY` | `false` | Express `trust proxy` for the real client IP (§5.1). `1` behind Nginx/Cloudflare Tunnel; hop count, `loopback`, IP/CIDR list or `true` also accepted; invalid ⇒ startup error. |
 | `DATABASE_URL` | `postgresql://ris:ris_dev_password@localhost:5432/ris?schema=public` | PostgreSQL. Also read by `prisma.config.ts`. |
 | `ORTHANC_URL` | `http://localhost:8042` | Backend → Orthanc. |
 | `ORTHANC_METADATA_TIMEOUT_MS` | `10000` (500–120000) | Hard deadline for small Orthanc calls (study lookup, statistics). Invalid values fall back to the default. See §6.17. |
 | `ORTHANC_TRANSFER_TIMEOUT_MS` | `600000` (1000–3600000) | Deadline for the ZIP upload; also caps (as an idle limit) the archive-download wait (≤ 60 s), the study delete (≤ 30 s) and the viewer-proxy idle time (≤ 120 s). |
-| `CORS_ORIGIN` / `EXTRA_CORS_ORIGINS` | `http://localhost:5173` / empty | Allowed browser origins (comma list for extras). |
+| `CORS_ORIGIN` / `EXTRA_CORS_ORIGINS` | empty / empty (development adds `http://localhost:5173`) | Exact allowed browser origins (comma list for extras). Wildcards/paths ⇒ startup error. Production allows none unless set (§5.5). |
+| `COOKIE_SECURE` | `auto` | Session-cookie `Secure` flag and HSTS: `auto` = when the request is HTTPS (direct or `X-Forwarded-Proto: https`), `true` = always (HTTPS-only deployments), `false` = never. Invalid ⇒ startup error (§5.1). |
+| `CSP_MODE` | `enforce` | Content-Security-Policy: `enforce`, `report-only` (violations only logged in the browser console) or `off`. Invalid ⇒ startup error (§5.5). |
 | `JWT_SECRET` | dev-only default | **Required, ≥ 32 chars in production.** |
 | `ORTHANC_WEBHOOK_SECRET` | dev default | **Required in production, non-default, ≥ 16 chars.** Must equal the one given to the Orthanc container. |
 | `DATA_DIR` | `data` | Holds `branding.json`, `branding/` (letterhead), `signatures/`, and `attachments/` (§6.15). |
@@ -833,7 +930,7 @@ Frontend: `VITE_API_URL` (split deployments only), `BACKEND_URL` (Vite dev proxy
    are recommended hardening for a maintenance window.
 3. **Orthanc:** from the repo root `docker compose up -d orthanc` (`start-demo.bat` does this, then opens the backend
    and the Vite dev server on 5173; `start-link.bat` runs `docker compose up -d`, the backend on 3001 and
-   `cloudflared tunnel --url http://localhost:3001` for a public HTTPS link).
+   `cloudflared tunnel --url http://localhost:3001` for a public HTTPS link; with a tunnel set `TRUST_PROXY=1` in `backend/.env`, §5.1).
 4. **First time / after schema changes:** `cd backend && npx prisma migrate deploy` (or `npm run prisma:migrate` in
    dev), then `npm run db:seed`.
 5. **Production-style single-origin run:** `cd frontend && npm run build`; `cd backend && npm run build`; then with
@@ -848,7 +945,7 @@ Frontend: `VITE_API_URL` (split deployments only), `BACKEND_URL` (Vite dev proxy
 - **Update `BACKEND_WEBHOOK_URL`** (root `.env`) to `http://host.docker.internal:3005/api/dicom/webhook` so the Lua script
   hits the right port; `extra_hosts: host.docker.internal:host-gateway` in the compose file is what makes that name
   work on Linux.
-- Put TLS in front (nginx/Caddy/Cloudflare tunnel) and forward `X-Forwarded-Proto`; raise the request-body limit to
+- Put TLS in front (nginx/Caddy/Cloudflare tunnel) and forward `X-Forwarded-Proto` / `X-Forwarded-For`, and set `TRUST_PROXY=1` in `backend/.env` (otherwise every client looks like the proxy: shared lockouts, proxy IP in the audit log). When the site is reachable **only** over HTTPS also set `COOKIE_SECURE=true` (strict `Secure` cookie + HSTS; with the default `auto` the cookie is already `Secure` for every HTTPS request, `true` additionally refuses plain-HTTP sign-in); raise the request-body limit to
   ≥ 500 MB for ZIP uploads and don't buffer/time-out long uploads and downloads.
 - Apply migrations with `npx prisma migrate deploy`; build the frontend on the box (the backend serves
   `../../frontend/dist` relative to its own `src`/`dist` folder).
@@ -947,6 +1044,13 @@ user profile. The service runs the built Node entry point with `backend/` as its
   and Baghdad date/search/sort worklists with server-side paging and compound indexes.
 - 2026-12-18 — NAS backup hardening: require a verified network target, expose non-blocking Admin target status,
   publish a matched recovery marker, and add Ubuntu automount and restore scripts (§6.13).
+- 2026-12-19 — Auth hardening: configurable `TRUST_PROXY` (default off), login throttling (address / username / flood guards,
+  429 + `Retry-After`), `LOGIN_BLOCKED` audit action, public-token / password-change / webhook-secret rate limits,
+  safe client-IP normalization (§§5.1, 5.5, 9). No schema change.
+- 2026-12-19 — Browser security: `X-Powered-By` off, baseline security headers on every response (nosniff,
+  no-referrer, SAMEORIGIN, Permissions-Policy, HSTS for HTTPS), CSP for the app (hash-allowed inline script) and for
+  the OHIF viewer, `COOKIE_SECURE` and `CSP_MODE` variables, strict CORS origin parsing with no implicit production
+  origin and no CORS headers for other origins (§§5.1, 5.5, 8.7, 9, 10.2). No schema change.
 - 2026-12-19 — Added the read-only live smoke test `backend/scripts/live-smoke-test.mjs` (`npm run smoke:live`, §10.3).
 - 2026-12-19 — Resilience & lifecycle: bounded Orthanc calls (new `ORTHANC_METADATA_TIMEOUT_MS`,
   `ORTHANC_TRANSFER_TIMEOUT_MS`), archive-download idle watchdog, viewer-proxy timeout, DB pool timeouts, HTTP server
@@ -954,5 +1058,10 @@ user profile. The service runs the built Node entry point with `backend/` as its
   (§6.17). No schema or route changes.
 - 2026-12-19 — Temp upload hardening: guaranteed non-throwing ZIP cleanup, per-upload staging folder creation, Orthanc
   stream release and a startup/6-hour orphan sweep for ZIP and attachment staging files (§§3, 6.2). No schema change.
+- 2026-12-19 — Access-control audit: viewer proxy policy (traversal ⇒ 400, read-only, STOW limited to radiologists),
+  strict id validation (`services/ids.ts`) incl. Orthanc ids, anonymous stamp exposure closed (public signature served by
+  report token, by-user-id route needs a login, public signer without user id and without the id in the cache version),
+  doctor payloads without billing/phone/token, minimal public `/health`, malformed `%` ⇒ 400 (§§5.3–5.5, 6.4, 6.10, 6.12,
+  8). No schema change. Tests: `accessControl.unit.test.mjs`, `accessControl.test.mjs`.
 - 2026-12-19 — Database list performance: opt-in Worklist projections, bounded legacy pages, GIN substring search,
   and stable Audit Log paging/index lookups (§§4, 6.7 and 8).

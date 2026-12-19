@@ -1,42 +1,69 @@
-import { Router, type Request } from "express";
+import { Router, type Response } from "express";
+import { requireAuth } from "../auth.js";
 import { letterheadVersion, readBranding, toPublicBranding } from "../branding.js";
 import { prisma } from "../db.js";
-import { isPlausibleReportToken, signerFrom } from "../domain.js";
-import { HttpError } from "../errors.js";
+import { isPlausibleReportToken } from "../domain.js";
+import { HttpError, RateLimitError } from "../errors.js";
+import { requestKey } from "../services/clientIp.js";
+import { isPlausibleId } from "../services/ids.js";
+import { FailureLimiter, RateLimiter, type LimitDecision } from "../services/rateLimit.js";
 import { isLetterheadKind, isSafeLetterheadName, letterheadFile, letterheadMime } from "../services/letterhead.js";
 import { isSafeSignatureName, signatureFile } from "../services/signatures.js";
 
 export const publicRouter: Router = Router();
 
-// Anyone holding a QR link can call this, so keep token-guessing impractical: a small per-IP budget on top of the
-// 192-bit tokens. (In memory: fine for a single-process deployment.)
-const WINDOW_MS = 60_000;
-const MAX_REQUESTS = 60;
-const hits = new Map<string, { count: number; resetAt: number }>();
+// Anyone holding a QR link can call these, so token guessing is kept impractical on top of the 192-bit tokens:
+//  - report lookups: 60 per minute per address, and at most 15 lookups per minute that find nothing (a guesser mostly
+//    misses; a patient opening a real link never does);
+//  - the signature / letterhead images a report page loads: a separate, generous budget so viewing reports is never
+//    starved by the lookup limit.
+// In memory (single process). The address is the real client when TRUST_PROXY is set correctly (see .env.example).
+const lookups = new RateLimiter(60, 60_000);
+const misses = new FailureLimiter(15, 60_000);
+const assets = new RateLimiter(300, 60_000);
 
-function rateLimited(req: Request): boolean {
-  const now = Date.now();
-  const key = req.ip ?? "unknown";
-  const entry = hits.get(key);
-  if (!entry || entry.resetAt <= now) {
-    if (hits.size > 5000) for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
-    hits.set(key, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > MAX_REQUESTS;
+const TOO_MANY = "Too many requests. Please try again in a minute.";
+
+function enforce(decision: LimitDecision): void {
+  if (decision.limited) throw new RateLimitError(TOO_MANY, decision.retryAfterSec);
 }
 
+/** A lookup that found nothing counts towards the guessing budget of that address. */
+function missFor(address: string, message: string): HttpError {
+  misses.fail(address);
+  return new HttpError(404, message);
+}
+
+/** The base name (`<userId>-<stamp>`) is the cache version inside the app; the public page must not carry the user id. */
+const fileVersion = (name: string): string => name.replace(/\.[A-Za-z0-9]+$/, "");
+const publicVersion = (name: string): string => fileVersion(name).split("-").pop() ?? "";
+
+function sendSignature(res: Response, name: string, requestedVersion: unknown, version: string, scope: "public" | "private"): void {
+  const immutable = requestedVersion === version;
+  res.setHeader("Cache-Control", immutable ? `${scope}, max-age=31536000, immutable` : `${scope}, no-cache`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  res.type(name.endsWith(".png") ? "image/png" : "image/jpeg");
+  res.sendFile(signatureFile(name), { cacheControl: false, dotfiles: "deny" }, (err) => {
+    if (!err || res.headersSent) return;
+    res.removeHeader("Cache-Control");
+    const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
+    res.status(missing ? 404 : 500).json({ error: missing ? "Signature not found." : "Could not read the signature." });
+  });
+}
 /**
  * Read-only report verification for the QR code printed on a report. Unauthenticated, so it returns only what the
  * patient-facing page needs: never prices, user ids, internal ids or any DICOM/viewer access.
  * Reports that are not signed yet are indistinguishable from unknown tokens (404).
  */
 publicRouter.get("/reports/:token", async (req, res) => {
-  if (rateLimited(req)) throw new HttpError(429, "Too many requests. Please try again in a minute.");
+  const address = requestKey(req);
+  enforce(misses.check(address)); // a guesser is cut off before any database work
+  enforce(lookups.consume(address));
+  const notFound = () => missFor(address, "Report not found.");
 
   const token = req.params["token"];
-  if (typeof token !== "string" || !isPlausibleReportToken(token)) throw new HttpError(404, "Report not found.");
+  if (typeof token !== "string" || !isPlausibleReportToken(token)) throw notFound();
 
   const found = await prisma.case.findUnique({
     where: { reportToken: token },
@@ -56,10 +83,11 @@ publicRouter.get("/reports/:token", async (req, res) => {
       lockedAt: true,
       createdAt: true,
       addendums: { orderBy: { createdAt: "asc" }, select: { text: true, doctorName: true, createdAt: true } },
-      signedBy: { select: { id: true, fullName: true, medicalTitle: true, signaturePath: true } },
+      signedBy: { select: { fullName: true, medicalTitle: true, signaturePath: true } },
     },
   });
-  if (!found || !found.lockedAt || !found.reportText) throw new HttpError(404, "Report not found.");
+  if (!found || !found.lockedAt || !found.reportText) throw notFound();
+  const signaturePath = found.signedBy?.signaturePath ?? null;
 
   const branding = toPublicBranding(await readBranding());
   res.setHeader("Cache-Control", "no-store");
@@ -80,44 +108,61 @@ publicRouter.get("/reports/:token", async (req, res) => {
     reportText: found.reportText,
     addendums: found.addendums,
     signedBy: found.doctorName,
-    // Name, medical title and signature/stamp image URL of the signing radiologist (no user id is needed to show them,
-    // but the image URL contains it; it is not a secret and reveals nothing else).
-    signer: signerFrom(found.signedBy),
+    // Name, medical title and signature/stamp URL of the signing radiologist. No user id: the image is addressed by
+    // the report token (`/reports/:token/signature`), so nothing here identifies an account.
+    signer: found.signedBy
+      ? {
+          fullName: found.signedBy.fullName,
+          medicalTitle: found.signedBy.medicalTitle,
+          signatureUrl: signaturePath && isSafeSignatureName(signaturePath)
+            ? `/api/public/reports/${encodeURIComponent(token)}/signature?v=${encodeURIComponent(publicVersion(signaturePath))}`
+            : null,
+        }
+      : null,
     lockedAt: found.lockedAt,
     createdAt: found.createdAt,
   });
 });
 
 /**
- * Signature / stamp image of a radiologist, for the A4 print view and the public QR report page. Read-only and
- * unauthenticated by design (the image is printed on every report anyway); it never lists users and serves a file
- * only when the user exists and has one. The `?v=` value is the version baked into the stored file name: when it
- * matches, the image is immutable and cached for a year; otherwise browsers must revalidate (ETag / 304).
+ * Signature / stamp image of the radiologist who signed the report behind `:token`, for the public QR report page.
+ * Addressed by the report token (never by a user id), with the same rules as the report itself: unknown tokens and
+ * reports that are not signed yet are indistinguishable 404s, and misses count against the guessing budget.
  */
-publicRouter.get("/signatures/:userId", async (req, res) => {
-  if (rateLimited(req)) throw new HttpError(429, "Too many requests. Please try again in a minute.");
+publicRouter.get("/reports/:token/signature", async (req, res) => {
+  const address = requestKey(req);
+  enforce(misses.check(address));
+  enforce(assets.consume(address));
+
+  const token = req.params["token"];
+  if (typeof token !== "string" || !isPlausibleReportToken(token)) throw missFor(address, "Signature not found.");
+  const found = await prisma.case.findUnique({
+    where: { reportToken: token },
+    select: { lockedAt: true, reportText: true, signedBy: { select: { signaturePath: true } } },
+  });
+  const name = found?.lockedAt && found.reportText ? found.signedBy?.signaturePath : null;
+  if (!name || !isSafeSignatureName(name)) throw missFor(address, "Signature not found.");
+  sendSignature(res, name, req.query["v"], publicVersion(name), "private");
+});
+
+/**
+ * Signature / stamp image of a radiologist by user id, for the A4 print view and the signature settings inside the
+ * app. REQUIRES A LOGIN (any role): the image is a forgery-sensitive stamp and the id is an internal identifier, so
+ * neither is served to anonymous callers. The public QR page uses `/reports/:token/signature` instead. It never lists
+ * users and serves a file only when the user exists and has one. The `?v=` value is the version baked into the stored
+ * file name: when it matches, the image is immutable and cached for a year (privately); otherwise browsers revalidate.
+ */
+publicRouter.get("/signatures/:userId", requireAuth, async (req, res) => {
+  enforce(assets.consume(requestKey(req)));
 
   const userId = req.params["userId"];
-  if (typeof userId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(userId)) throw new HttpError(404, "Signature not found.");
+  if (!isPlausibleId(userId) || userId.length < 8) throw new HttpError(404, "Signature not found.");
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { signaturePath: true } });
   const name = user?.signaturePath;
   if (!name || !isSafeSignatureName(name)) throw new HttpError(404, "Signature not found.");
-
-  const version = name.replace(/\.[A-Za-z0-9]+$/, "");
-  const immutable = req.query["v"] === version;
-  res.setHeader("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "public, no-cache");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Robots-Tag", "noindex, nofollow");
-  res.type(name.endsWith(".png") ? "image/png" : "image/jpeg");
-  res.sendFile(signatureFile(name), { cacheControl: false, dotfiles: "deny" }, (err) => {
-    if (!err || res.headersSent) return;
-    res.removeHeader("Cache-Control");
-    const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
-    res.status(missing ? 404 : 500).json({ error: missing ? "Signature not found." : "Could not read the signature." });
-  });
+  sendSignature(res, name, req.query["v"], fileVersion(name), "private");
 });
-
 /**
  * Hospital letterhead image (`header` or `footer`) for the A4 print view and the public QR report page. Read-only and
  * unauthenticated by design (it is printed on every report). Serves the single file branding.json points at; the
@@ -125,7 +170,7 @@ publicRouter.get("/signatures/:userId", async (req, res) => {
  * matches, the image is immutable and cached for a year; otherwise browsers must revalidate (ETag / 304).
  */
 publicRouter.get("/branding/:kind", async (req, res) => {
-  if (rateLimited(req)) throw new HttpError(429, "Too many requests. Please try again in a minute.");
+  enforce(assets.consume(requestKey(req)));
 
   const kind = req.params["kind"];
   if (!isLetterheadKind(kind)) throw new HttpError(404, "Letterhead image not found.");

@@ -5,6 +5,7 @@ import { requireRole } from "../auth.js";
 import { prisma } from "../db.js";
 import { modalitySchema } from "../domain.js";
 import { HttpError, isUniqueViolation } from "../errors.js";
+import { requireId } from "../services/ids.js";
 
 const createSchema = z.object({
   name: z.string().trim().min(1, "name is required").max(200),
@@ -21,8 +22,7 @@ const listQuerySchema = z.object({
 });
 
 function examId(raw: unknown): string {
-  if (typeof raw !== "string" || raw === "") throw new HttpError(400, "Invalid exam id");
-  return raw;
+  return requireId(raw, "Invalid exam id");
 }
 
 export const examCatalogRouter: Router = Router();

@@ -2,7 +2,7 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,7 @@ import { attachmentsDir } from "./services/caseAttachments.js";
 import { createShutdown, installProcessHandlers } from "./services/lifecycle.js";
 import { startNasBackupScheduler, stopNasBackupScheduler } from "./services/nasBackup.js";
 import { formatError, passwordFromUrl, registerSecrets } from "./services/safeLog.js";
+import { buildAppCsp, cspHeader, inlineScriptHashes, securityHeaders } from "./services/securityHeaders.js";
 import {
   ATTACHMENT_TMP_PATTERN, startTempCleanup, stopTempCleanup, UPLOAD_ZIP_PATTERN, uploadDir,
 } from "./services/tempFiles.js";
@@ -40,9 +41,38 @@ registerSecrets([config.jwtSecret, config.orthancWebhookSecret, passwordFromUrl(
 
 const app = express();
 
-// Behind a Cloudflare tunnel / reverse proxy: trust the first hop so req.ip, req.secure and the
-// login rate limiter see the real client instead of the proxy.
-app.set("trust proxy", 1);
+// Do not advertise the framework (Express would otherwise send `X-Powered-By: Express`).
+app.disable("x-powered-by");
+
+// Which proxies may tell us the client address (X-Forwarded-For / -Proto). Default false = direct LAN: req.ip is the
+// socket address and a forged header changes nothing. Set TRUST_PROXY=1 behind Nginx or a Cloudflare Tunnel so req.ip,
+// the login throttle and the audit-log IP see the real client (see .env.example and services/trustProxy.ts).
+app.set("trust proxy", config.trustProxy);
+if (config.trustProxy === true) {
+  console.warn(
+    "[security] TRUST_PROXY=true trusts every X-Forwarded-For hop, so clients can forge their address. " +
+      "Prefer TRUST_PROXY=1 (or the proxy's IP) unless this server is reachable ONLY through your proxy.",
+  );
+}
+if (config.trustProxy === false) {
+  // One-time hint for the common misconfiguration: running behind a proxy without telling the server.
+  let warned = false;
+  app.use((req, _res, next) => {
+    if (!warned && req.headers["x-forwarded-for"] !== undefined) {
+      warned = true;
+      console.warn(
+        "[security] X-Forwarded-For received while TRUST_PROXY is off: every client looks like the proxy's address " +
+          "(shared login/rate-limit budgets, proxy IP in the audit log). Behind Nginx/Cloudflare Tunnel set TRUST_PROXY=1.",
+      );
+    }
+    next();
+  });
+}
+
+// Baseline security headers on EVERY response, including the proxied viewer traffic and error replies: nosniff,
+// Referrer-Policy: no-referrer, X-Frame-Options: SAMEORIGIN, Permissions-Policy, HSTS (HTTPS deployments only) and the
+// viewer CSP for /ohif. See services/securityHeaders.ts.
+app.use(securityHeaders({ cookieSecure: config.cookieSecure, csp: config.cspMode }));
 
 // gzip text responses over 1 KB (JS bundles, JSON, DICOMweb metadata, proxied OHIF assets). Mounted before the
 // proxy and static files so they are covered; already-compressed or binary payloads (pixel data, ZIPs,
@@ -55,7 +85,16 @@ app.use(cookieParser());
 // Viewer traffic (login required) goes straight to Orthanc. This must stay BEFORE every body parser below.
 app.use(orthancProxy());
 
-app.use(cors({ origin: config.corsOrigins, credentials: true }));
+// Exact-origin allow-list (never `*`; see services/corsOrigins.ts). The viewer proxy above is same-origin only and
+// never receives CORS headers.
+// Requests from any other origin get no CORS headers at all (not even Allow-Credentials), so browsers block them.
+const corsForAllowedOrigins = cors({ origin: config.corsOrigins, credentials: true });
+app.use((req, res, next) => {
+  res.vary("Origin");
+  const origin = req.headers.origin;
+  if (origin === undefined || config.corsOrigins.includes(origin)) corsForAllowedOrigins(req, res, next);
+  else next();
+});
 
 // Has its own (2 MB) JSON parser for base64 logos, so it is mounted before the default one.
 app.use("/api/branding", brandingRouter);
@@ -90,10 +129,13 @@ const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 const indexHtml = path.join(distDir, "index.html");
 
 if (existsSync(indexHtml)) {
+  // The app's CSP is bound to the built index.html: its inline theme script is allowed by hash, not by `unsafe-inline`.
+  const appCsp = cspHeader(config.cspMode, buildAppCsp(inlineScriptHashes(readFileSync(indexHtml, "utf8"))));
   app.use(
     express.static(distDir, {
       index: false,
       setHeaders: (res, filePath) => {
+        if (appCsp && filePath === indexHtml) res.setHeader(appCsp[0], appCsp[1]);
         // Vite fingerprints everything under /assets, so it can be cached forever; the rest must revalidate.
         const hashed = filePath.includes(`${path.sep}assets${path.sep}`);
         res.setHeader("Cache-Control", hashed ? "public, max-age=31536000, immutable" : "no-cache");
@@ -108,10 +150,10 @@ if (existsSync(indexHtml)) {
     if (nonSpaPrefixes.some((p) => req.path === p || req.path.startsWith(`${p}/`))) return next();
     if (path.extname(req.path) !== "") return next(); // a missing asset should 404, not return HTML
     res.setHeader("Cache-Control", "no-cache");
+    if (appCsp) res.setHeader(appCsp[0], appCsp[1]);
     if (req.path.startsWith("/report/")) {
-      // QR verification links: keep them out of search engines and do not leak the token via Referer.
+      // QR verification links: keep them out of search engines (Referrer-Policy: no-referrer is global).
       res.setHeader("X-Robots-Tag", "noindex, nofollow");
-      res.setHeader("Referrer-Policy", "no-referrer");
     }
     res.sendFile(indexHtml, (err) => (err ? next(err) : undefined));
   });

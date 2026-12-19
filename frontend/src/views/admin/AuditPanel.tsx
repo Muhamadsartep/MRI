@@ -13,6 +13,7 @@ const inputCls =
 
 const ACTION_TONE: Record<string, string> = {
   LOGIN_FAILED: "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300",
+  LOGIN_BLOCKED: "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300",
   USER_CREATED: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300",
   USER_UPDATED: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300",
   BRANDING_UPDATED: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300",

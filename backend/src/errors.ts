@@ -14,6 +14,14 @@ export class HttpError extends Error {
   }
 }
 
+/** HTTP 429 with a `Retry-After` header (whole seconds), so clients and proxies know when to come back. */
+export class RateLimitError extends HttpError {
+  constructor(message: string, public readonly retryAfterSec: number) {
+    super(429, message);
+    this.name = "RateLimitError";
+  }
+}
+
 /** True for a Prisma unique-constraint violation (P2002), e.g. two requests creating the same study at once. */
 export function isUniqueViolation(err: unknown): boolean {
   return typeof err === "object" && err !== null && "code" in err && (err as { code: unknown }).code === "P2002";
@@ -32,6 +40,7 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, next) 
     return;
   }
   if (err instanceof HttpError) {
+    if (err instanceof RateLimitError) res.setHeader("Retry-After", String(err.retryAfterSec));
     res.status(err.status).json({ error: err.message, details: err.details });
     return;
   }
@@ -54,6 +63,11 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, next) 
       res.status(status).json({ error: err instanceof Error ? err.message : "Bad request" });
       return;
     }
+  }
+  // A path parameter with broken percent-encoding (`/api/cases/%`): the client's mistake, not a server fault.
+  if (err instanceof URIError) {
+    res.status(400).json({ error: "Malformed URL" });
+    return;
   }
   // A client that hung up mid-upload (multer: "Request aborted") is routine, not a server fault.
   if (err instanceof Error && err.message === "Request aborted") {

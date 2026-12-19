@@ -5,7 +5,10 @@ import { logAudit } from "../audit.js";
 import { setAuthCookie, signToken } from "../auth.js";
 import { prisma } from "../db.js";
 import { ROLES, signatureUrlFor } from "../domain.js";
-import { HttpError } from "../errors.js";
+import { HttpError, RateLimitError } from "../errors.js";
+import { requestKey } from "../services/clientIp.js";
+import { requireId } from "../services/ids.js";
+import { RateLimiter } from "../services/rateLimit.js";
 import type { User } from "../generated/prisma/client.js";
 
 const roleSchema = z.enum(ROLES);
@@ -52,10 +55,22 @@ function publicUser(u: User) {
   };
 }
 
+/**
+ * Setting a password (creating an account or resetting one) costs a bcrypt hash and is the most sensitive admin action,
+ * so it gets a budget per signed-in admin: 20 per 15 minutes. Far above any real clinic workflow, but it stops a
+ * hijacked admin session or a script from mass-resetting passwords or burning CPU. Other edits are not limited.
+ */
+const passwordChanges = new RateLimiter(20, 15 * 60_000);
+
+function limitPasswordChanges(req: Request): void {
+  const decision = passwordChanges.consume(req.user?.id ?? requestKey(req));
+  if (decision.limited) {
+    throw new RateLimitError("Too many password changes. Please try again later.", decision.retryAfterSec);
+  }
+}
+
 function userId(req: Request): string {
-  const id = req.params["id"];
-  if (typeof id !== "string" || id === "") throw new HttpError(400, "Invalid user id");
-  return id;
+  return requireId(req.params["id"], "Invalid user id");
 }
 
 /** Mounted behind `requireRole("ADMIN")`. */
@@ -68,6 +83,7 @@ usersRouter.get("/", async (_req, res) => {
 
 usersRouter.post("/", async (req, res) => {
   const data = createUserSchema.parse(req.body);
+  limitPasswordChanges(req);
   if (await prisma.user.findUnique({ where: { username: data.username }, select: { id: true } })) {
     throw new HttpError(409, `Username "${data.username}" is already taken.`);
   }
@@ -131,6 +147,7 @@ usersRouter.patch("/:id", async (req, res) => {
     changes["medicalTitle"] = { from: existing.medicalTitle, to: body.medicalTitle };
   }
   if (body.password !== undefined) {
+    limitPasswordChanges(req);
     data.passwordHash = await bcrypt.hash(body.password, 10);
     changes["passwordReset"] = true; // the password itself is never logged
   }

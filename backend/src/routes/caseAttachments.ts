@@ -10,6 +10,7 @@ import {
   attachmentPath, attachmentSelect, attachmentsDir, inspectAttachment, lockAttachmentCase,
   MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, readableAttachment, removeAttachmentFile,
 } from "../services/caseAttachments.js";
+import { requireId } from "../services/ids.js";
 import { removeTempFile } from "../services/tempFiles.js";
 import { assertDoctorAccess, caseId } from "./cases.js";
 
@@ -31,9 +32,7 @@ const receive = multer({
 }).array("files", MAX_ATTACHMENTS);
 
 function attachmentId(req: Request): string {
-  const id = req.params["attachmentId"];
-  if (typeof id !== "string" || !id) throw new HttpError(404, "Attachment not found.");
-  return id;
+  return requireId(req.params["attachmentId"], "Attachment not found.", 404);
 }
 
 caseAttachmentsRouter.post("/", access, async (req, _res, next) => {

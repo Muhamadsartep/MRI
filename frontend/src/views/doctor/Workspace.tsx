@@ -7,13 +7,15 @@ import {
   Lock,
   Mic,
   MicOff,
+  PanelRightClose,
+  PanelRightOpen,
   Paperclip,
   PenLine,
   RotateCw,
   Settings2,
   Signature,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useCurrentUser } from "../../auth/AuthContext";
 import { useBranding } from "../../branding/BrandingContext";
 import { ClinicMark } from "../../branding/ClinicMark";
@@ -74,8 +76,10 @@ export function Workspace({
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
 
-  // Below lg only one pane is visible at a time.
+  // Below lg only one pane is visible at a time. On lg+ the right-hand report panel can be collapsed.
   const [mobileTab, setMobileTab] = useState<"viewer" | "report">("viewer");
+  const [reportHidden, setReportHidden] = useState(false);
+  const reportPanelId = useId();
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [observedAttachments, setObservedAttachments] = useState<{ baseline?: number; count: number }>();
   const attachmentsPanelId = useId();
@@ -199,6 +203,26 @@ export function Workspace({
     return () => window.removeEventListener("keydown", onKey);
   }, [locked]);
 
+  const toggleReportPanel = useCallback(() => {
+    if (typeof window !== "undefined" && !window.matchMedia("(min-width: 1024px)").matches) {
+      setMobileTab((t) => (t === "viewer" ? "report" : "viewer"));
+      return;
+    }
+    setReportHidden((hidden) => !hidden);
+  }, []);
+
+  // Ctrl/Cmd+B toggles the right-hand Report panel without reloading the OHIF iframe.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== "b") return;
+      e.preventDefault();
+      toggleReportPanel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggleReportPanel]);
+
   function onEditorKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
@@ -293,10 +317,16 @@ export function Workspace({
       </div>
 
       {/* Split screen from lg up; one pane at a time below */}
-      <div className="relative min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(0,68fr)_minmax(340px,32fr)]">
+      <div
+        className={`relative min-h-0 flex-1 lg:grid ${
+          reportHidden ? "lg:grid-cols-[minmax(0,1fr)]" : "lg:grid-cols-[minmax(0,68fr)_minmax(340px,32fr)]"
+        }`}
+      >
         {/* LEFT: viewer */}
         <section
-          className={`${mobileTab === "viewer" ? "" : "invisible lg:visible"} absolute inset-0 flex min-h-0 min-w-0 flex-col lg:static lg:border-r lg:border-slate-800`}
+          className={`${mobileTab === "viewer" ? "" : "invisible lg:visible"} absolute inset-0 flex min-h-0 min-w-0 flex-col lg:static ${
+            reportHidden ? "" : "lg:border-r lg:border-slate-800"
+          }`}
         >
           <div className="hidden shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-900 px-3 py-1.5 lg:flex">
             <div className="flex min-w-0 items-center gap-2">
@@ -365,6 +395,28 @@ export function Workspace({
                   DICOM ZIP
                 </a>
               )}
+              <button
+                type="button"
+                onClick={toggleReportPanel}
+                aria-expanded={!reportHidden}
+                aria-controls={reportPanelId}
+                aria-label={reportHidden ? "Show report panel" : "Hide report panel"}
+                title={reportHidden ? "Show report panel (Ctrl+B)" : "Hide report panel (Ctrl+B)"}
+                className={
+                  reportHidden
+                    ? "inline-flex items-center gap-1.5 rounded-md border border-sky-500/60 bg-sky-500/15 px-2.5 py-0.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                    : iconBtn
+                }
+              >
+                {reportHidden ? (
+                  <>
+                    <PanelRightOpen size={14} />
+                    Show Report
+                  </>
+                ) : (
+                  <PanelRightClose size={14} />
+                )}
+              </button>
             </div>
           </div>
           <div className="relative min-h-0 flex-1">
@@ -413,7 +465,8 @@ export function Workspace({
 
         {/* RIGHT: report */}
         <aside
-          className={`${mobileTab === "report" ? "" : "invisible lg:visible"} absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-y-auto lg:static`}
+          id={reportPanelId}
+          className={`${mobileTab === "report" ? "" : "invisible lg:visible"} ${reportHidden ? "lg:hidden" : ""} absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-y-auto lg:static`}
         >
           {/* Patient header */}
           <div className="shrink-0 border-b border-slate-800 px-4 py-2.5">

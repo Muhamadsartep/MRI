@@ -427,10 +427,19 @@ try {
     $verifiedFiles += 1
   }
 
-  $countQuery = 'SELECT (SELECT count(*) FROM "User") || ''|'' || (SELECT count(*) FROM "ExamCatalog") || ''|'' || (SELECT count(*) FROM "ReportTemplate") || ''|'' || (SELECT count(*) FROM "Case") || ''|'' || (SELECT count(*) FROM "CaseAddendum") || ''|'' || (SELECT count(*) FROM "CaseAttachment") || ''|'' || (SELECT count(*) FROM "AuditLog");'
-  $countsRaw = (& $psqlExe @pgOpts --dbname $PgDb --no-psqlrc --quiet --tuples-only --no-align -c $countQuery).Trim()
-  if ($LASTEXITCODE -ne 0) { Fail "Post-restore database verification query failed." }
-  $c = $countsRaw.Split("|")
+  $countQuery = @'
+SELECT
+  (SELECT count(*) FROM "User") || '|' ||
+  (SELECT count(*) FROM "ExamCatalog") || '|' ||
+  (SELECT count(*) FROM "ReportTemplate") || '|' ||
+  (SELECT count(*) FROM "Case") || '|' ||
+  (SELECT count(*) FROM "CaseAddendum") || '|' ||
+  (SELECT count(*) FROM "CaseAttachment") || '|' ||
+  (SELECT count(*) FROM "AuditLog");
+'@
+  $countsRaw = ($countQuery | & $psqlExe @pgOpts --dbname $PgDb --no-psqlrc --quiet --tuples-only --no-align)
+  if ($LASTEXITCODE -ne 0 -or -not $countsRaw) { Fail "Post-restore database verification query failed." }
+  $c = ([string]($countsRaw -join "")).Trim().Split("|")
 
   Write-Host ""
   Write-Host "=== RESTORE VERIFICATION SUMMARY ==="

@@ -173,16 +173,19 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
 
   t.after(async () => {
     if (serverChild && serverChild.exitCode === null) {
-      await new Promise((resolve) => {
-        serverChild.once("exit", resolve);
-        serverChild.kill();
-      });
+      await Promise.race([
+        new Promise((resolve) => {
+          serverChild.once("exit", resolve);
+          serverChild.kill();
+        }),
+        wait(3000),
+      ]);
     }
     if (prismaClient) {
-      await prismaClient.$disconnect().catch(() => undefined);
+      await Promise.race([prismaClient.$disconnect().catch(() => undefined), wait(2000)]);
     }
     if (pgStarted) {
-      spawnSync(pgCtlExe, ["-D", pgDataDir, "-m", "immediate", "stop"], { windowsHide: true });
+      spawnSync(pgCtlExe, ["-D", pgDataDir, "-m", "immediate", "stop"], { stdio: "ignore", windowsHide: true });
     }
     await rm(root, { recursive: true, force: true }).catch(() => undefined);
   });
@@ -194,13 +197,16 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
   const pgOpts = process.platform === "win32"
     ? `-p ${pgPort} -h 127.0.0.1`
     : `-p ${pgPort} -k "${root}" -h 127.0.0.1`;
+  t.diagnostic(`Starting disposable PostgreSQL on port ${pgPort}...`);
   try {
-    runSyncChecked(pgCtlExe, ["-D", pgDataDir, "-l", pgLog, "-o", pgOpts, "start"]);
+    // pg_ctl spawns postgres.exe which inherits stdout/stderr handles; use stdio: "ignore" so spawnSync returns immediately.
+    runSyncChecked(pgCtlExe, ["-D", pgDataDir, "-l", pgLog, "-o", pgOpts, "start"], { stdio: "ignore" });
   } catch (err) {
     const logText = existsSync(pgLog) ? await readFile(pgLog, "utf8") : "";
     throw new Error(`${err.message}\nPG_LOG:\n${logText}`);
   }
   pgStarted = true;
+  t.diagnostic("PostgreSQL started; creating database...");
   runSyncChecked(psqlExe, ["-h", "127.0.0.1", "-p", String(pgPort), "-U", "ris", "-d", "postgres", "-c", "CREATE DATABASE ris OWNER ris;"]);
 
   // 2. Apply real Prisma migrations to disposable DB
@@ -419,10 +425,14 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
   await writeFile(downloadedArchivePath, archiveDl.buffer);
 
   // Stop backend server before restore
-  await new Promise((resolve) => {
-    serverChild.once("exit", resolve);
-    serverChild.kill();
-  });
+  t.diagnostic("Stopping backend server...");
+  if (serverChild.exitCode === null) {
+    await new Promise((resolve) => {
+      serverChild.once("exit", resolve);
+      serverChild.kill();
+    });
+  }
+  t.diagnostic("Backend stopped. Testing restore safety gates...");
 
   // 6. Test restore script safety gates:
   const restoreScript = path.join(repoDir, "scripts", process.platform === "win32" ? "restore-backup.ps1" : "restore-backup.sh");
@@ -454,6 +464,7 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
   assert.notEqual(tamperRes.status, 0, "Tampered snapshot must be rejected");
 
   // 7. Wipe PostgreSQL schema + DATA_DIR completely
+  t.diagnostic("Wiping DB and DATA_DIR...");
   await prismaClient.$disconnect();
   prismaClient = null;
   runSyncChecked(psqlExe, [
@@ -464,6 +475,7 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
   assert.equal(existsSync(dataDir), false);
 
   // 8. Run verified restore from the downloaded .tar.gz archive WITH -Confirm / --confirm!
+  t.diagnostic("Running verified restore CLI...");
   const restoreRes = runRestore(
     process.platform === "win32"
       ? ["-Source", downloadedArchivePath, "-DatabaseUrl", databaseUrl, "-DataDir", dataDir, "-SafetyDir", safetyDir, "-AppPort", String(appPort), "-Confirm"]
@@ -471,6 +483,7 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
   );
   assert.equal(restoreRes.status, 0, `Restore failed:\nSTDOUT:\n${restoreRes.stdout}\nSTDERR:\n${restoreRes.stderr}`);
   assert.match(restoreRes.stdout, /RESTORE VERIFICATION SUMMARY/);
+  t.diagnostic("Restore CLI finished. Verifying restored DB and files...");
 
   // Verify pre-restore safety snapshot was created
   const safetyFiles = await readdir(safetyDir);
@@ -478,6 +491,7 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
 
   // 9. Verify 100% of PostgreSQL records and DATA_DIR files match original data!
   prismaClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+  t.diagnostic("Querying restored Prisma tables...");
   const [users, exams, templates, cases, addendums, attachments, audits] = await Promise.all([
     prismaClient.user.findMany({ orderBy: { username: "asc" } }),
     prismaClient.examCatalog.findMany(),
@@ -487,6 +501,7 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
     prismaClient.caseAttachment.findMany(),
     prismaClient.auditLog.findMany(),
   ]);
+  t.diagnostic(`Queried tables: users=${users.length}, cases=${cases.length}, audits=${audits.length}`);
 
   assert.equal(users.length, 2);
   assert.equal(users.find((u) => u.id === doctorUser.id)?.signaturePath, "doc-sig-1.png");
@@ -512,4 +527,5 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
   assert.deepEqual(await readFile(path.join(dataDir, "branding", "header-abc123.png")), samplePng);
   assert.deepEqual(await readFile(path.join(dataDir, "signatures", "doc-sig-1.png")), sampleSig);
   assert.deepEqual(await readFile(path.join(dataDir, "attachments", attachmentStoredName)), samplePdf);
+  t.diagnostic("All DB and file assertions passed!");
 });

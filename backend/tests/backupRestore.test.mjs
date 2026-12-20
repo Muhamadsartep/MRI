@@ -191,12 +191,15 @@ test("full round-trip: sample data -> backup API + retention + .tar.gz -> wipe D
   const pwFile = path.join(root, "pgpass.txt");
   await writeFile(pwFile, "testpass\n", "utf8");
   runSyncChecked(initdbExe, ["-D", pgDataDir, "-U", "ris", "--auth=trust", "--encoding=UTF8", "--pwfile", pwFile]);
-  runSyncChecked(pgCtlExe, [
-    "-D", pgDataDir,
-    "-l", pgLog,
-    "-o", `-p ${pgPort} -k "${root}" -h 127.0.0.1`,
-    "start",
-  ]);
+  const pgOpts = process.platform === "win32"
+    ? `-p ${pgPort} -h 127.0.0.1`
+    : `-p ${pgPort} -k "${root}" -h 127.0.0.1`;
+  try {
+    runSyncChecked(pgCtlExe, ["-D", pgDataDir, "-l", pgLog, "-o", pgOpts, "start"]);
+  } catch (err) {
+    const logText = existsSync(pgLog) ? await readFile(pgLog, "utf8") : "";
+    throw new Error(`${err.message}\nPG_LOG:\n${logText}`);
+  }
   pgStarted = true;
   runSyncChecked(psqlExe, ["-h", "127.0.0.1", "-p", String(pgPort), "-U", "ris", "-d", "postgres", "-c", "CREATE DATABASE ris OWNER ris;"]);
 

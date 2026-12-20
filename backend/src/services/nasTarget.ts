@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, opendir, readFile, readlink, realpath, unlink, writeFile, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, opendir, readFile, readlink, realpath, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 export type NasTargetState = "disabled" | "checking" | "ready" | "unmounted" | "unreachable";
@@ -28,7 +28,7 @@ export interface OpenNasTarget {
 }
 
 const remoteTypes = new Set(["cifs", "smb3", "nfs", "nfs4"]);
-export const EXCLUDE_FILE_NAMES = ["last-backup.json"];
+export const EXCLUDE_FILE_NAMES = ["last-backup.json", "backup-history.json"];
 export const EXCLUDE_FILE_GLOBS = ["*.tmp"];
 
 /** Empty scaffolding, state files, temp files and links do not count as a payload safe to mirror-delete from. */
@@ -145,4 +145,36 @@ export async function openNasTarget(target: string, sources: readonly string[], 
   } finally {
     if (!success) await handle?.close();
   }
+}
+
+/** Validate and write-probe a local backup directory (used when BACKUP_DIR is configured instead of NAS_BACKUP_DIR). */
+export async function openLocalBackupTarget(target: string, sources: readonly string[], signal: AbortSignal): Promise<OpenNasTarget> {
+  if (!target.trim()) {
+    throw new NasTargetError("BACKUP_DIR is empty.");
+  }
+  const resolved = path.resolve(target);
+  assertSeparateTarget(resolved, sources);
+  signal.throwIfAborted();
+  await mkdir(resolved, { recursive: true });
+  const info = await lstat(resolved);
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new NasTargetError("BACKUP_DIR must be a real directory, not a symlink.");
+  }
+  assertSeparateTarget(await realpath(resolved), sources);
+  const realSources: string[] = [];
+  for (const source of sources) {
+    signal.throwIfAborted();
+    try {
+      realSources.push(await realpath(source));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  assertSeparateTarget(await realpath(resolved), realSources);
+  signal.throwIfAborted();
+  const probe = path.join(resolved, `.ris-write-test-${randomUUID()}.tmp`);
+  await writeFile(probe, "", { flag: "wx", mode: 0o600 });
+  await unlink(probe);
+  signal.throwIfAborted();
+  return { directory: resolved, device: null, close: async () => {} };
 }

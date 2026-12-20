@@ -1,9 +1,17 @@
-import { CloudUpload, RefreshCw } from "lucide-react";
+import { CloudUpload, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { StatusDot } from "../../components/Badges";
 import { BlockSkeleton, ButtonSpinner } from "../../components/Loading";
 import { useToast } from "../../components/Toast";
-import { fetchNasBackupStatus, getErrorMessage, runNasBackupNow, type NasBackupStatus } from "../../lib/api";
+import {
+  backupArchiveDownloadUrl,
+  fetchBackupHistory,
+  fetchNasBackupStatus,
+  getErrorMessage,
+  runNasBackupNow,
+  snapshotDownloadUrl,
+  type NasBackupStatus,
+} from "../../lib/api";
 import { formatStamp } from "../../lib/format";
 import { useAdminLoad, useAdminPolling } from "./useAdminLoad";
 
@@ -32,6 +40,11 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }
 
+function shortHash(hash: string | null | undefined): string {
+  if (!hash) return "—";
+  return hash.length > 16 ? `${hash.slice(0, 12)}…${hash.slice(-6)}` : hash;
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-sm">
@@ -46,7 +59,7 @@ function StatusBadge({ status }: { status: NasBackupStatus }) {
   if (!status.configured) {
     return (
       <span className={`${base} rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-700 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300`}>
-        Not Configured
+        Target Not Configured
       </span>
     );
   }
@@ -79,20 +92,23 @@ function StatusBadge({ status }: { status: NasBackupStatus }) {
   );
 }
 
-/** Admin overview card: NAS target, last run result and a "run now" button (see SYSTEM_ARCHITECTURE.md §6.13). */
+/** Admin overview card: automated backup target, snapshot history/checksums, Backup Now, and DB+data archive download. */
 export function NasBackupCard() {
   const toast = useToast();
   const [starting, setStarting] = useState(false);
   const wasRunning = useRef(false);
 
+  const { data: history, refreshing: historyRefreshing, load: loadHistory } = useAdminLoad(fetchBackupHistory);
+
   const onStatusLoaded = useCallback((next: NasBackupStatus) => {
-    // A run that was in progress just ended: tell the admin how it went.
     if (wasRunning.current && !next.running) {
-      if (next.last?.status === "SUCCESS") toast.success("NAS backup completed");
-      else toast.error("NAS backup failed: see the card for details");
+      if (next.last?.status === "SUCCESS") toast.success("Backup completed and verified");
+      else toast.error("Backup failed: see the card for details");
+      void loadHistory("poll");
     }
     wasRunning.current = next.running;
-  }, [toast]);
+  }, [toast, loadHistory]);
+
   const { data: status, error, initialLoading, refreshing, load, replaceData } = useAdminLoad(fetchNasBackupStatus, onStatusLoaded);
 
   const running = status?.running ?? false;
@@ -100,13 +116,17 @@ export function NasBackupCard() {
   const checking = target?.state === "checking";
   useAdminPolling(load, starting ? null : running || checking ? RUNNING_POLL_MS : IDLE_POLL_MS);
 
+  async function refreshAll() {
+    await Promise.all([load(), loadHistory()]);
+  }
+
   async function runNow() {
     setStarting(true);
     try {
       const next = await runNasBackupNow();
       wasRunning.current = true;
       replaceData(next);
-      toast.success("NAS backup started");
+      toast.success("Backup started");
     } catch (err) {
       toast.error(getErrorMessage(err));
       void load();
@@ -118,47 +138,60 @@ export function NasBackupCard() {
   const last = status?.last ?? null;
   const failedSteps = last?.steps.filter((s) => !s.ok) ?? [];
   const canRun = status?.configured === true && !running && !starting;
+  const snapshots = history?.snapshots ?? [];
+  const recentFailedRuns = (history?.runs ?? []).filter((r) => r.status === "FAILED").slice(0, 5);
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-500 dark:text-slate-400">
           <CloudUpload size={16} className="text-slate-400" />
-          NAS Backup &amp; Disaster Recovery
+          Backup &amp; Disaster Recovery
         </h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {status && <StatusBadge status={status} />}
           <button
             type="button"
-            onClick={() => void load()}
-            disabled={refreshing}
-            aria-label="Refresh NAS backup status"
+            onClick={() => void refreshAll()}
+            disabled={refreshing || historyRefreshing}
+            aria-label="Refresh backup status"
             className="inline-flex items-center rounded-md border border-slate-300 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            {refreshing ? <ButtonSpinner /> : <RefreshCw size={14} />}
+            {refreshing || historyRefreshing ? <ButtonSpinner /> : <RefreshCw size={14} />}
           </button>
+          <a
+            href={backupArchiveDownloadUrl()}
+            download
+            className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <Download size={15} />
+            Download DB + Data (.tar.gz)
+          </a>
           <button
             type="button"
             onClick={() => void runNow()}
             disabled={!canRun}
-            title={status && !status.configured ? "Set NAS_BACKUP_DIR in backend/.env first" : undefined}
+            title={status && !status.configured ? "Set NAS_BACKUP_DIR or BACKUP_DIR in backend/.env first" : undefined}
             className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
           >
             {starting ? <ButtonSpinner /> : <CloudUpload size={15} />}
-            Run NAS Backup Now
+            Backup Now
           </button>
         </div>
       </div>
 
-      {error && <p role="alert" className="mb-2 text-sm text-red-600 dark:text-red-400">Could not refresh NAS backup status: {error}</p>}
-      {initialLoading && !status && !error && <BlockSkeleton label="Loading NAS backup status…" className="max-w-xl py-1" />}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600 dark:text-red-400">Could not refresh backup status: {error}</p>}
+      {initialLoading && !status && !error && <BlockSkeleton label="Loading backup status…" className="max-w-xl py-1" />}
 
       {status && (
         <div className="grid grid-cols-1 gap-x-8 gap-y-1 md:grid-cols-2">
           <dl className="space-y-1">
-            <Row label="Backup folder">
+            <Row label="Backup target">
               {status.configured ? (
-                <span title={status.targetDir ?? undefined}>{status.targetDir}</span>
+                <span title={status.targetDir ?? undefined}>
+                  {status.targetMode === "nas" ? "NAS: " : "Local: "}
+                  {status.targetDir}
+                </span>
               ) : (
                 <span className="text-amber-700 dark:text-amber-300">Not Configured</span>
               )}
@@ -182,13 +215,21 @@ export function NasBackupCard() {
                 "Off"
               )}
             </Row>
-            <Row label="DB dumps kept">{status.retentionDays} days</Row>
+            <Row label="Retention">Last {status.retentionCount} snapshots</Row>
+            <Row label="Orthanc sync">{status.orthancMode}</Row>
           </dl>
           <dl className="space-y-1">
             <Row label="Last attempt">{last?.lastRunAt ? formatStamp(last.lastRunAt) : "—"}</Row>
             <Row label="Last success">{last?.lastSuccessAt ? formatStamp(last.lastSuccessAt) : "—"}</Row>
             <Row label="Duration">{running ? "running…" : formatDuration(last?.durationMs)}</Row>
-            <Row label="Database dumps">{formatBytes(last?.dbBackupSizeBytes)}</Row>
+            <Row label="Snapshot size">
+              {last?.totalBackupSizeBytes !== null && last?.totalBackupSizeBytes !== undefined
+                ? `${formatBytes(last.totalBackupSizeBytes)} (DB ${formatBytes(last.dbBackupSizeBytes)})`
+                : formatBytes(last?.dbBackupSizeBytes)}
+            </Row>
+            <Row label="Manifest SHA-256">
+              <span title={last?.digestSha256 ?? undefined}>{shortHash(last?.digestSha256)}</span>
+            </Row>
             {last?.triggeredBy && <Row label="Started by">{last.triggeredBy === "scheduler" ? "Scheduler" : last.triggeredBy.replace(/^admin:/, "")}</Row>}
           </dl>
         </div>
@@ -196,8 +237,9 @@ export function NasBackupCard() {
 
       {status && !status.configured && (
         <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-          Automatic NAS backup is off. Set <span className="num">NAS_BACKUP_DIR</span> to a mounted NAS folder or UNC share in{" "}
-          <span className="num">backend/.env</span> and restart the server.
+          Scheduled target backups are off. Set <span className="num">NAS_BACKUP_DIR</span> (SMB/NFS) or{" "}
+          <span className="num">BACKUP_DIR</span> in <span className="num">backend/.env</span> and restart the server. You can still
+          download a verified on-demand DB + data archive above at any time.
         </p>
       )}
       {target?.error && (
@@ -221,10 +263,78 @@ export function NasBackupCard() {
         </div>
       )}
 
+      {history?.snapshotScanError && (
+        <p role="status" className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+          Could not list snapshots from target: {history.snapshotScanError}
+        </p>
+      )}
+
+      {snapshots.length > 0 && (
+        <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
+          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <ShieldCheck size={14} />
+            Backup History ({snapshots.length} snapshot{snapshots.length === 1 ? "" : "s"})
+          </h3>
+          <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
+            <table className="min-w-full divide-y divide-slate-200 text-xs dark:divide-slate-800">
+              <thead className="bg-slate-50 text-left text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
+                <tr>
+                  <th className="px-2.5 py-1.5 font-medium">Created</th>
+                  <th className="px-2.5 py-1.5 font-medium">Files</th>
+                  <th className="px-2.5 py-1.5 font-medium">Size</th>
+                  <th className="px-2.5 py-1.5 font-medium">Orthanc</th>
+                  <th className="px-2.5 py-1.5 font-medium">SHA-256 Digest</th>
+                  <th className="px-2.5 py-1.5 font-medium">Trigger</th>
+                  <th className="px-2.5 py-1.5 text-right font-medium">Archive</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {snapshots.map((snap) => (
+                  <tr key={snap.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
+                    <td className="px-2.5 py-1.5 whitespace-nowrap num">{formatStamp(snap.createdAt)}</td>
+                    <td className="px-2.5 py-1.5 num">{snap.totalFiles}</td>
+                    <td className="px-2.5 py-1.5 whitespace-nowrap num" title={`DB ${formatBytes(snap.dbSizeBytes)}, Data ${formatBytes(snap.dataSizeBytes)}`}>
+                      {formatBytes(snap.totalSizeBytes)}
+                    </td>
+                    <td className="px-2.5 py-1.5 whitespace-nowrap">
+                      {snap.orthancIncluded ? "Included" : "Skipped"}
+                    </td>
+                    <td className="px-2.5 py-1.5 num" title={snap.digestSha256}>
+                      {shortHash(snap.digestSha256)}
+                    </td>
+                    <td className="px-2.5 py-1.5 whitespace-nowrap">
+                      {snap.triggeredBy === "scheduler" ? "Scheduler" : snap.triggeredBy.replace(/^admin:/, "")}
+                    </td>
+                    <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                      <a
+                        href={snapshotDownloadUrl(snap.id)}
+                        download
+                        className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline dark:text-sky-400"
+                      >
+                        <Download size={12} />
+                        .tar.gz
+                      </a>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {recentFailedRuns.length > 0 && (
+        <div className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-medium text-red-600 dark:text-red-400">Recent failed runs:</span>{" "}
+          {recentFailedRuns.map((r) => `${r.lastRunAt ? formatStamp(r.lastRunAt) : "unknown"} (${r.error ?? "error"})`).join(" · ")}
+        </div>
+      )}
+
       <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-        Each run backs up both PostgreSQL databases, DICOM files and app data.{" "}
-        {status?.mirrorDelete ? "Mirror-delete is on: archived files may be removed when deleted at the source."
-          : "The file archive is additive; source deletions are not copied to the NAS."}
+        Each atomic snapshot captures a PostgreSQL custom-format dump (<span className="num">pg_dump -Fc</span>),{" "}
+        <span className="num">backend/data</span> (attachments, signatures, branding), optional Orthanc sync, and a SHA-256{" "}
+        <span className="num">manifest.json</span>. Restore is CLI-only for safety:{" "}
+        <span className="num">scripts/restore-backup.sh</span> (Linux) or <span className="num">scripts/restore-backup.ps1</span> (Windows).
       </p>
     </section>
   );

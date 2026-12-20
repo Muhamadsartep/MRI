@@ -193,7 +193,8 @@ test("authorization, IDOR and public-endpoint safety", { skip }, async (t) => {
       ["GET", "/api/users"], ["POST", "/api/users"], ["PATCH", `/api/users/${docA.id}`],
       ["POST", `/api/users/${docA.id}/signature`], ["DELETE", `/api/users/${docA.id}/signature`],
       ["GET", "/api/admin/settings"], ["PUT", "/api/admin/settings"], ["GET", "/api/admin/system-stats"], ["GET", "/api/admin/backup"],
-      ["GET", "/api/admin/nas-backup/status"], ["POST", "/api/admin/nas-backup/run"],
+      ["GET", "/api/admin/backup/archive"], ["GET", "/api/admin/nas-backup/status"], ["GET", "/api/admin/nas-backup/history"],
+      ["POST", "/api/admin/nas-backup/run"], ["GET", "/api/admin/nas-backup/snapshots/2026-12-20_000000_000/download"],
       ["POST", "/api/admin/branding/header"], ["DELETE", "/api/admin/branding/footer"], ["PUT", "/api/branding"],
       ["GET", `/api/public/signatures/${docA.id}`],
       ["GET", "/ohif/viewer"], ["GET", "/dicom-web/studies"], ["GET", "/wado?requestType=WADO"], ["POST", "/dicom-web/studies"],
@@ -225,7 +226,8 @@ test("authorization, IDOR and public-endpoint safety", { skip }, async (t) => {
       ["GET", "/api/users"], ["POST", "/api/users", {}], ["PATCH", `/api/users/${docA.id}`, { active: false }],
       ["POST", `/api/users/${docA.id}/signature`], ["DELETE", `/api/users/${docA.id}/signature`],
       ["GET", "/api/admin/settings"], ["PUT", "/api/admin/settings", {}], ["GET", "/api/admin/system-stats"], ["GET", "/api/admin/backup"],
-      ["GET", "/api/admin/nas-backup/status"], ["POST", "/api/admin/nas-backup/run"],
+      ["GET", "/api/admin/backup/archive"], ["GET", "/api/admin/nas-backup/status"], ["GET", "/api/admin/nas-backup/history"],
+      ["POST", "/api/admin/nas-backup/run"], ["GET", "/api/admin/nas-backup/snapshots/2026-12-20_000000_000/download"],
       ["POST", "/api/admin/branding/header"], ["DELETE", "/api/admin/branding/header"], ["PUT", "/api/branding", {}],
       ["POST", "/api/exam-catalog", {}], ["PATCH", "/api/exam-catalog/abcdefgh", {}], ["DELETE", "/api/exam-catalog/abcdefgh"],
     ];
@@ -253,7 +255,8 @@ test("authorization, IDOR and public-endpoint safety", { skip }, async (t) => {
       ["POST", "/api/cases/upload"], ["PATCH", `/api/cases/${id.A}`, { price: 1 }], ["DELETE", `/api/cases/${id.A}`],
       ["PATCH", `/api/cases/${id.A}/print`], ["DELETE", `/api/cases/${id.A}/attachments/${attachmentId}`],
       ["GET", "/api/accounting"], ["GET", "/api/accounting/summary"], ["GET", "/api/audit-logs"], ["GET", "/api/users"],
-      ["GET", "/api/admin/settings"], ["GET", "/api/admin/backup"], ["POST", "/api/admin/nas-backup/run"], ["PUT", "/api/branding", {}],
+      ["GET", "/api/admin/settings"], ["GET", "/api/admin/backup"], ["GET", "/api/admin/backup/archive"],
+      ["GET", "/api/admin/nas-backup/history"], ["POST", "/api/admin/nas-backup/run"], ["PUT", "/api/branding", {}],
       ["POST", "/api/exam-catalog", {}], ["GET", "/api/auth/shift-summary"],
     ]) {
       const res = await call(method, url, { cookie: cA, json });

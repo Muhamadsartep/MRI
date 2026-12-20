@@ -83,7 +83,7 @@ files stay on local disk (`EnableStorage: false`, below). Back it up with `pg_du
 |---|---|---|
 | **DICOM binaries** (all images) | `orthanc-db/` at the repo root, mounted into the container as `/var/lib/orthanc/db` | Owned by Orthanc. **Losslessly compressed** (`"StorageCompression": true` ⇒ zlib; savings depend on the modality; measured 2.1 GB → 0.7 GB on the clinic's first 9 studies). Pixel data is unchanged, no diagnostic loss; downloads/ZIPs/viewer return the original DICOM transparently. Compression applies to files stored **after** it was enabled. **Not** included in the JSON backup — back this folder up separately (and `orthanc_index` with it). Git-ignored. The backend only measures it (`ORTHANC_STORAGE_DIR`, default `../orthanc-db`) for the Admin storage card; if the folder isn't visible to the backend it falls back to Orthanc's own `/statistics` figure. The backend only measures it (`ORTHANC_STORAGE_DIR`, default `../orthanc-db`) for the Admin storage card; if the folder isn't visible to the backend it falls back to Orthanc's own `/statistics` figure. |
 | **Radiologist signature / stamp images** | `${DATA_DIR}/signatures/<userId>-<base36 timestamp>.(png\|jpg)` (default `backend/data/signatures/`, git-ignored) | One file per user; `User.signaturePath` stores **only the file name**. PNG/JPG only (verified by magic bytes, not by the client's MIME type), ≤ 2 MB. Written atomically (temp + rename); replacing/removing a signature deletes the old file. Served read-only through `GET /api/public/signatures/:userId` (login required) and, for the public QR page, `GET /api/public/reports/:token/signature` (§6.12). **Not** included in the JSON backup (which keeps only the file name) — back this folder up with `branding.json`. |
-| **NAS backup status** | `DATA_DIR/last-backup.json` | Written atomically after every NAS backup run (§6.13): `lastRunAt`, `finishedAt`, `lastSuccessAt`, `status`, `durationMs`, `dbBackupSizeBytes`, `targetDir`, `triggeredBy`, `error`, `steps[]`. Excluded from the NAS copy of `data/`. |
+| **Backup status & history** | `DATA_DIR/last-backup.json` & `DATA_DIR/backup-history.json` | Written atomically after every backup run (§6.13): `lastRunAt`, `finishedAt`, `lastSuccessAt`, `status`, `durationMs`, `dbBackupSizeBytes`, `totalBackupSizeBytes`, `snapshotId`, `digestSha256`, `orthancIncluded`, `targetDir`, `triggeredBy`, `error`, `steps[]` (history keeps up to 50 runs). Excluded from snapshot copies of `data/`. |
 | **Internal case attachments** | `${DATA_DIR}/attachments/<uuid>.(jpg\|png\|webp\|pdf)` | Referral/request/prior files. Their metadata is in PostgreSQL; bytes are in the NAS `data/` mirror, not the JSON export. Upload staging uses `*.tmp` files, excluded from backup. Only authorized case users can access files (§6.15). |
 | **Clinic branding** (name, subtitle, address, phone, base64 logo, letterhead settings) | `DATA_DIR/branding.json` (default `backend/data/branding.json`, git-ignored) | Written atomically (temp file + rename). Missing file ⇒ built-in defaults (`DEFAULT_BRANDING`); a legacy file without the letterhead fields is read with defaults (`letterheadMode:"default"`, heights 30/22, no images). Letterhead fields: `letterheadMode` (`"default"\|"image"`), `headerImagePath`/`footerImagePath` (**file name only**, `string\|null`), `headerHeightMm` (default 30, clamped 15–60), `footerHeightMm` (default 22, clamped 10–45), `headerUpdatedAt`/`footerUpdatedAt` (ISO string\|null; they drive the `?v=` cache-buster). All read-modify-write cycles go through one in-process queue, so auto-saved settings and image uploads never overwrite each other. The JSON backup embeds a copy under `"branding"`. |
 | **Hospital letterhead images** | `${DATA_DIR}/branding/header-<base36 ts>.(png\|jpg\|webp)` and `footer-<base36 ts>.(png\|jpg\|webp)` (default `backend/data/branding/`, git-ignored) | At most one header and one footer file. Only the file name is stored in `branding.json` and it is re-validated on every read (`^(header\|footer)-[a-z0-9]+\.(png\|jpg\|webp)$`; a tampered value is ignored ⇒ no path traversal). Type decided by **magic bytes** (PNG / JPEG / WebP), ≤ 3 MB, written atomically; replacing/removing deletes the previous file. Served read-only through `GET /api/public/branding/header\|footer` (§6.14). Lives inside `DATA_DIR`, so the **NAS backup copies it automatically** (`<NAS>/data/branding/`, §6.13). **Not** in the JSON backup (which has only the file names). |
@@ -589,31 +589,24 @@ before deleting the legacy folder. (Done on 2026-12-16: 9 studies / 1,409 instan
   `/api/auth/me`, `/api/users`, and `signer` on the public report. The A4 report and public page render the
   `signedBy` account's image; if there is none they fall back to a typed cursive name + "VERIFIED" seal (A4 only).
 
-### 6.13 Automated NAS backup & disaster recovery
-Code: `backend/src/services/nasBackup.ts` (+ `services/cron.ts`, a dependency-free 5-field cron parser). **Disabled until
-`NAS_BACKUP_DIR` is set** (§9). When it is set, `startNasBackupScheduler()` runs at server start and fires
-`runNasBackup("scheduler")` at `NAS_BACKUP_CRON` (server local time, default 02:00; the timer wakes at least every 6 h
-and is `unref`'d). Admins can also trigger a run from **Admin → Overview → NAS Backup & Disaster Recovery**.
+### 6.13 Automated backup, verified snapshots & disaster recovery
+Code: `backend/src/services/nasBackup.ts` (+ `services/backupManifest.ts`, `services/nasTarget.ts`, `services/cron.ts`). **Disabled until `NAS_BACKUP_DIR` or `BACKUP_DIR` is set** (§9); on-demand DB+data `.tar.gz` downloads (`GET /api/admin/backup/archive`) work even without a scheduled target. When a target is configured, `startNasBackupScheduler()` fires `runNasBackup("scheduler")` at `NAS_BACKUP_CRON` (server local time, default 02:00). Admins manage backups from **Admin → Overview → Backup & Disaster Recovery** (no destructive restore action is exposed over HTTP; restores are CLI-only).
 
-Layout written to the target:
+Atomic snapshot layout written to the target:
 
 ```
-<NAS_BACKUP_DIR>/
-  db/ris_YYYY-MM-DD_HHmmss_mmm.dump             pg_dump -Fc of the RIS database (DATABASE_URL)
-  db/orthanc_index_YYYY-MM-DD_HHmmss_mmm.dump   pg_dump -Fc of Orthanc's index database (ORTHANC_PG_DB)
-  orthanc-db/                             incremental copy of ORTHANC_STORAGE_DIR (the compressed DICOM files)
-  data/                                   incremental copy of DATA_DIR (branding.json, branding/, signatures/, attachments/)
-  .ris-recovery-ready                     completed stamp and exact two dump filenames (one per line)
+<NAS_BACKUP_DIR or BACKUP_DIR>/
+  snapshots/<stamp>/                      # Staged in .staging-<stamp>/, atomically renamed on success
+    db/<risDb>.dump                       # pg_dump -Fc of the RIS database (verified via pg_restore --list)
+    db/<orthanc_index>.dump               # pg_dump -Fc of Orthanc's index DB (when Orthanc sync runs)
+    data/                                 # Point-in-time copy of DATA_DIR (branding, signatures, attachments)
+    manifest.json                         # File list with sizes, per-file SHA-256, Orthanc metadata, digestSha256
+    SHA256SUMS                            # Standard sorted sha256sum file matching manifest.json
+  orthanc-db/                             # Optional incremental mirror of ORTHANC_STORAGE_DIR (when Orthanc enabled)
+  .ris-recovery-ready                     # Latest snapshot id, manifest path, and digestSha256
 ```
 
-Run sequence (`runNasBackup(triggeredBy)`): **lock** (one run at a time; a second caller gets
-`NasBackupBusyError` → HTTP 409) → **verify the existing target** (25-second preflight; write probe; no source/target
-overlap) → invalidate the previous recovery marker → `pg_dump` both databases to `*.partial`, rename complete
-dumps → mirror `orthanc-db` and `data` → publish the recovery marker atomically and prune expired dumps only after
-the two dumps and mirrors succeeded → persist `last-backup.json` and audit `NAS_BACKUP_COMPLETED` or
-`NAS_BACKUP_FAILED`. A failed dump does not prevent the file copies, but the marker is withheld and retention does
-not run. The two mutable mirrors are not historical snapshots; a failed run that updated them invalidates the
-previous marker. Use NAS-side snapshots or a maintenance-window backup when a point-in-time recovery set is required.
+Run sequence (`runNasBackup(triggeredBy)`): **lock** (one run at a time; a second caller gets `NasBackupBusyError` → HTTP 409) → **verify target** (`NAS_BACKUP_DIR` enforces SMB/NFS on Linux and UNC on Windows via `openNasTarget`; `BACKUP_DIR` uses `openLocalBackupTarget` and rejects overlap with `DATA_DIR` / `ORTHANC_STORAGE_DIR`) → stage into `snapshots/.staging-<stamp>/` → `pg_dump -Fc` RIS DB (and `pg_restore --list` check) → optional Orthanc sync (`BACKUP_ORTHANC_MODE=auto|always|off`: when active, dumps `orthanc_index` and mirrors `orthanc-db/` incrementally) → copy `DATA_DIR` with per-file SHA-256 hashing → write `SHA256SUMS` + `manifest.json` → atomically rename `.staging-<stamp>/` to `snapshots/<stamp>/` and update `.ris-recovery-ready` → prune older snapshots keeping the newest `NAS_BACKUP_RETENTION_COUNT` (default **14**) → persist `last-backup.json` & `backup-history.json` and audit `NAS_BACKUP_COMPLETED` or `NAS_BACKUP_FAILED`. Interrupted runs never overwrite or invalidate previous completed snapshots.
 
 - **Target safety:** Linux opens the configured directory read-only to trigger auto-mount and verifies its descriptor's
   mount ID against `/proc/self/mountinfo`. Only SMB/CIFS or NFS qualifies; an ordinary local directory, `autofs` alone
@@ -645,13 +638,10 @@ directory, stores credentials as root mode `0600`, and verifies the mount and se
 `backend/.env` from `backend/.env.example`, restart the backend, and check Admin → NAS Backup. On Windows use
 the UNC example from the same file.
 
-**Restore procedure (disaster recovery).** On an Ubuntu recovery host, start with
-`sudo bash scripts/restore-from-nas.sh --dry-run`. For a real recovery, pass `--orthanc-owner UID:GID` with Orthanc's
-host-side numeric owner, and use `--help` to match the local `DATA_DIR` and PostgreSQL settings. The script requires the
-completion marker, validates the paired dumps, restores into empty databases, renames any previous local file trees
-aside, and starts services only after a successful restore. For legacy archives without a marker, validate the pairing
-against a trusted NAS snapshot and use the manual procedure below. The automated backup is a live copy, so a completion
-marker does not make the databases and file mirrors an atomic snapshot.
+**Verified CLI restore procedure (`scripts/restore-backup.sh` and `scripts/restore-backup.ps1`).**
+- Linux/macOS: `bash scripts/restore-backup.sh --source <snapshot-dir|backup-root|.tar.gz> --confirm`
+- Windows PowerShell: `.\scripts\restore-backup.ps1 -Source <snapshot-dir|backup-root|.tar.gz> -Confirm`
+Both scripts: (1) extract `.tar.gz` archives if given, (2) verify `manifest.json` + `digestSha256` + every file's size and SHA-256 + `pg_restore --list` **before** mutating anything, (3) require explicit `--confirm`/`-Confirm`, (4) detect/refuse (or `--stop-services`/`-StopServices` stop) a running backend service/port, (5) take a pre-restore safety snapshot (`pg_dump -Fc` + copy of `DATA_DIR`), (6) restore PostgreSQL via `pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error` and atomically swap `DATA_DIR` (plus optional `--restore-orthanc`/`-RestoreOrthanc`), and (7) re-verify restored file SHA-256 checksums and print DB row counts. Legacy Ubuntu clean-host recovery `scripts/restore-from-nas.sh` also remains available.
 
 Restore the databases, `orthanc-db/` and `data/` **from the same run**.
 The Orthanc index must match the DICOM files, and RIS attachment rows must match the files under `data/attachments/`:
@@ -756,7 +746,7 @@ non-API GETs). Each portal is a `React.lazy` chunk; `react-vendor` is a separate
 | `/login` | `views/login/LoginPage` | public | Compact card; redirects signed-in users to their portal. |
 | `/staff` | `views/staff/StaffView` | STAFF, ADMIN | Worklist table (sortable, keyboard-navigable), upload queue, details/receipt/print/delete, shift summary. |
 | `/doctor` | `views/doctor/DoctorView` + `Workspace` | DOCTOR, ADMIN | Worklist (Pending/Finalized, My Cases/All Available) and the split OHIF + report workspace. **Always dark** (reading-room palette), also for Admin. Reporting toolbar: **Insert template (MODALITY)…** selector (`TemplateSelector`; inserts at the caret / replaces the selection, appends with a blank-line separator otherwise, empty report ⇒ just the template; a `ConfirmDialog` appears **only** when the insertion would replace a non-blank selection; logic in `lib/templateInsert.ts`) and a **My signature** button (`MySignatureModal` + `components/SignatureField`; amber dot while no image is set). |
-| `/admin` | `views/admin/AdminView` | ADMIN | Tabs: Overview (KPIs, doctor payouts, system health/JSON backup, **NAS Backup & Disaster Recovery card** (`NasBackupCard`: target folder or an amber "Not Configured" badge, schedule + next run, last run time/duration/DB dump size, Success/Failed/Running badge with per-step failure details, **Run NAS Backup Now**; polls every 30 s, every 3 s while running), branding), Accounting, Exam catalog, Users (edit modal has **Medical title** and the **Signature & Stamp** uploader for DOCTOR/ADMIN accounts), Audit log. |
+| `/admin` | `views/admin/AdminView` | ADMIN | Tabs: Overview (KPIs, doctor payouts, system health/JSON export, **Backup & Disaster Recovery card** (`NasBackupCard`: target mode/folder, schedule + next run, retention count, Orthanc mode, last run time/duration/size/SHA-256 digest, **Backup Now**, **Download DB + Data (.tar.gz)**, and **Backup History** snapshot table with per-snapshot `.tar.gz` download; no restore UI for safety), branding), Accounting, Exam catalog, Users (edit modal has **Medical title** and the **Signature & Stamp** uploader for DOCTOR/ADMIN accounts), Audit log. |
 | `/report/:token` | `views/public/PublicReportPage` | public | QR verification page; no providers, no chrome. |
 | `/` and unknown | redirect to the user's portal or `/login` | | |
 
@@ -840,8 +830,11 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 | `GET /api/admin/system-stats` | ADMIN | Health and storage stats plus `defaultCredentialsActive: boolean \| null` (§6.10). |
 | `GET /api/admin/settings`, `PUT /api/admin/settings` | ADMIN | Private settings. Response and PUT body: `{showShiftSummaryToStaff: boolean}`. |
 | `GET /api/admin/backup` | ADMIN | §6.10 (streamed JSON download). |
-| `GET /api/admin/nas-backup/status` | ADMIN | `{configured, targetDir, cron, scheduleActive, nextRunAt, retentionDays, mirrorDelete, running, runningSince, runningTriggeredBy, target, last}`; cached `target` = `{state: disabled\|checking\|ready\|unmounted\|unreachable, mounted, reachable, checkedAt, error}` (booleans can be `null` when not applicable/known); `last` = latest local `last-backup.json` state (`{lastRunAt, finishedAt, lastSuccessAt, status: SUCCESS\|FAILED, durationMs, dbBackupSizeBytes, targetDir, triggeredBy, error, steps[{name, ok, detail}]}`) or `null`. `no-store`. |
-| `POST /api/admin/nas-backup/run` | ADMIN | No body. Starts a run **in the background** and answers `202` with the status object. `409` if a backup is already running, `400` if `NAS_BACKUP_DIR` is not configured. Poll the status endpoint for the result. |
+| `GET /api/admin/backup/archive` | ADMIN | Creates and streams an on-demand verified `.tar.gz` archive containing RIS `pg_dump -Fc`, `DATA_DIR`, `manifest.json`, and `SHA256SUMS`; sets `X-Backup-Sha256` and `X-Backup-Manifest-Sha256`; audited (`BACKUP_DOWNLOADED`). |
+| `GET /api/admin/nas-backup/status` | ADMIN | `{configured, targetMode, targetDir, cron, scheduleActive, nextRunAt, retentionCount, retentionDays, orthancMode, mirrorDelete, running, runningSince, runningTriggeredBy, target, last}`; cached `target` = `{state, mounted, reachable, checkedAt, error}`; `last` = latest local `last-backup.json` state (incl. `snapshotId`, `digestSha256`, `totalBackupSizeBytes`, `orthancIncluded`) or `null`. `no-store`. |
+| `GET /api/admin/nas-backup/history` | ADMIN | `{configured, targetMode, targetDir, retentionCount, snapshots[], runs[], snapshotScanError}`: lists verified snapshots on target (`id`, `createdAt`, `triggeredBy`, `totalFiles`, `totalSizeBytes`, `dbSizeBytes`, `dataSizeBytes`, `digestSha256`, `orthancIncluded`, `orthancStorageSynced`) and recent run history from `backup-history.json`. `no-store`. |
+| `POST /api/admin/nas-backup/run` | ADMIN | No body. Starts a snapshot run **in the background** and answers `202` with the status object. `409` if already running, `400` if neither `NAS_BACKUP_DIR` nor `BACKUP_DIR` is configured. |
+| `GET /api/admin/nas-backup/snapshots/:id/download` | ADMIN | Validates `id` (`YYYY-MM-DD_HHmmss_mmm`), verifies `manifest.json` + SHA-256 checksums on target, packages and streams `ris-snapshot-<id>.tar.gz` (`BACKUP_DOWNLOADED`). |
 | `GET /api/users` | ADMIN | Users (no hashes). |
 | `POST /api/users` | ADMIN | `{username, fullName, role, password ≥ 8}`; 409 on duplicate username. |
 | `PATCH /api/users/:id` | ADMIN | any of `fullName`, `role`, `active`, `password`, `medicalTitle` (≤ 100, `""`/`null` clears); cannot deactivate or change the role of yourself; bumps `tokenVersion` on password/role/active changes. |
@@ -890,8 +883,11 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 | `DATA_DIR` | `data` | Holds `branding.json`, `branding/` (letterhead), `signatures/`, and `attachments/` (§6.15). |
 | `ORTHANC_STORAGE_DIR` | `../orthanc-db` | Folder measured for the storage card **and mirrored by the NAS backup** (§6.13). |
 | `NAS_BACKUP_DIR` | empty = **disabled** | Existing writable UNC (`\\10.0.0.50\ris-backup`) on Windows; directory on an active SMB/NFS mount (`/mnt/nas-backup`) on Linux. Must not overlap `ORTHANC_STORAGE_DIR` or `DATA_DIR`; the backend never creates this directory. |
+| `BACKUP_DIR` | empty | Optional local/dedicated backup directory used when `NAS_BACKUP_DIR` is empty. Must not overlap `ORTHANC_STORAGE_DIR` or `DATA_DIR`. |
 | `NAS_BACKUP_CRON` | `0 2 * * *` | 5-field cron, server local time. Invalid ⇒ logged and the schedule stays off (manual runs still work). |
-| `NAS_BACKUP_RETENTION_DAYS` | `30` | Positive whole number; prune older DB dumps only after publishing a complete recovery set. |
+| `NAS_BACKUP_RETENTION_COUNT` | `14` | Positive whole number (`BACKUP_RETENTION_COUNT` also accepted); number of completed atomic snapshots kept under `<target>/snapshots/`. |
+| `NAS_BACKUP_RETENTION_DAYS` | `30` | Positive whole number; legacy day-based pruning for flat `db/*.dump` files if present. |
+| `BACKUP_ORTHANC_MODE` | `auto` | `auto` (dump `orthanc_index` and mirror `orthanc-db/` when present), `always` (require Orthanc), or `off` (skip Orthanc). |
 | `NAS_BACKUP_MIRROR_DELETE` | `false` | `true` ⇒ NAS file copies also lose files deleted at the source (robocopy `/MIR`, rsync `--delete-delay`). Default additive; no deletion if there is no eligible source payload. |
 | `PG_DUMP_PATH` | auto | Full path of `pg_dump`. Auto-detected on Windows (`C:\Program Files\PostgreSQL\<newest>\bin`), else taken from `PATH`. Must be the same major version as the server or newer. |
 | `ORTHANC_PG_DB` | `orthanc_index` | Name of Orthanc's index database, dumped by the NAS backup with the credentials of `DATABASE_URL` (same name as in the root `.env`). |
@@ -1065,3 +1061,8 @@ user profile. The service runs the built Node entry point with `backend/` as its
   8). No schema change. Tests: `accessControl.unit.test.mjs`, `accessControl.test.mjs`.
 - 2026-12-19 — Database list performance: opt-in Worklist projections, bounded legacy pages, GIN substring search,
   and stable Audit Log paging/index lookups (§§4, 6.7 and 8).
+- 2026-12-20 — Backup & verified restore upgrade: atomic per-run snapshots (`snapshots/<stamp>/`) with `manifest.json` +
+  `SHA256SUMS` checksums, configurable local `BACKUP_DIR` + `BACKUP_ORTHANC_MODE` + `NAS_BACKUP_RETENTION_COUNT` (14),
+  Admin history & `.tar.gz` archive/snapshot downloads (`/api/admin/backup/archive`, `/api/admin/nas-backup/history`,
+  `/api/admin/nas-backup/snapshots/:id/download`), and verified CLI restore scripts `scripts/restore-backup.sh` and
+  `scripts/restore-backup.ps1` (§§6.13, 7, 8.5, 9). No schema change.

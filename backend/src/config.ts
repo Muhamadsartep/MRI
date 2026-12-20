@@ -45,6 +45,18 @@ if (isProduction && cookieSecure === "never") {
   console.warn("[config] COOKIE_SECURE=false in production: the login cookie is never marked Secure, even over HTTPS.");
 }
 const nasRetention = Number(process.env["NAS_BACKUP_RETENTION_DAYS"]);
+const nasRetentionCountRaw = process.env["NAS_BACKUP_RETENTION_COUNT"] ?? process.env["BACKUP_RETENTION_COUNT"];
+const nasRetentionCount = Number(nasRetentionCountRaw);
+
+function parseBackupOrthancMode(raw: string | undefined): "auto" | "always" | "off" {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (!v || v === "auto") return "auto";
+  if (v === "always" || v === "true" || v === "1") return "always";
+  if (v === "off" || v === "false" || v === "0") return "off";
+  throw new Error(`Invalid BACKUP_ORTHANC_MODE "${raw}": expected auto, always or off.`);
+}
+
+const rawBackupDir = (process.env["BACKUP_DIR"] ?? "").trim();
 
 /** Whole-millisecond env value inside [min, max]; anything else (unset, junk, out of range) falls back safely. */
 function boundedMs(name: string, fallback: number, min: number, max: number): number {
@@ -75,13 +87,22 @@ export const config = {
   orthancStorageDir: path.resolve(process.cwd(), required("ORTHANC_STORAGE_DIR", "../orthanc-db")),
   /**
    * Automated NAS backup target (UNC share on Windows, existing SMB/NFS directory on Linux).
-   * Empty disables backups. The service never creates this path.
+   * Empty disables NAS network target. The service never creates this path.
    */
   nasBackupDir: (process.env["NAS_BACKUP_DIR"] ?? "").trim(),
-  /** Standard 5-field cron expression (server local time) for the automatic NAS backup. Default: 02:00 daily. */
+  /**
+   * Optional local/mounted backup directory (used when NAS_BACKUP_DIR is unset).
+   * Must not overlap DATA_DIR or ORTHANC_STORAGE_DIR.
+   */
+  backupDir: rawBackupDir ? path.resolve(process.cwd(), rawBackupDir) : "",
+  /** Standard 5-field cron expression (server local time) for the automatic backup. Default: 02:00 daily. */
   nasBackupCron: (process.env["NAS_BACKUP_CRON"] ?? "").trim() || "0 2 * * *",
-  /** Database dumps older than this many days are pruned from `${NAS_BACKUP_DIR}/db`. */
+  /** Number of completed atomic snapshots to retain (default 14). */
+  nasBackupRetentionCount: Number.isSafeInteger(nasRetentionCount) && nasRetentionCount >= 1 ? nasRetentionCount : 14,
+  /** Legacy day-based retention for flat db/*.dump files (default 30). */
   nasBackupRetentionDays: Number.isSafeInteger(nasRetention) && nasRetention >= 1 ? nasRetention : 30,
+  /** Orthanc backup mode: "auto" (sync when configured/present), "always" (require), or "off" (skip). */
+  backupOrthancMode: parseBackupOrthancMode(process.env["BACKUP_ORTHANC_MODE"]),
   /** When "true", the NAS copies of orthanc-db/ and data/ also lose files deleted at the source (robocopy /MIR, rsync --delete). */
   nasBackupMirrorDelete: (process.env["NAS_BACKUP_MIRROR_DELETE"] ?? "").trim().toLowerCase() === "true",
   /** Optional absolute path to pg_dump (otherwise auto-detected on Windows, or taken from PATH). */

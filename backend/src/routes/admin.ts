@@ -1,6 +1,7 @@
 import axios from "axios";
 import { Router, type Response } from "express";
 import multer from "multer";
+import { createReadStream } from "node:fs";
 import { readdir, stat, statfs } from "node:fs/promises";
 import { once } from "node:events";
 import os from "node:os";
@@ -20,7 +21,18 @@ import { HttpError } from "../errors.js";
 import { defaultCredentialsActive } from "../services/defaultCredentials.js";
 import { LETTERHEAD_KINDS, MAX_LETTERHEAD_BYTES, sniffLetterheadExt } from "../services/letterhead.js";
 import { brandingResponse } from "./branding.js";
-import { getNasBackupStatus, nasBackupRunning, runNasBackup } from "../services/nasBackup.js";
+import {
+  NasBackupError,
+  SNAPSHOT_ID_PATTERN,
+  createOnDemandBackupArchive,
+  getBackupHistory,
+  getNasBackupStatus,
+  nasBackupRunning,
+  packageSnapshotArchive,
+  runNasBackup,
+  type PackagedArchive,
+} from "../services/nasBackup.js";
+import { NasTargetError } from "../services/nasTarget.js";
 
 /** Mounted behind requireRole("ADMIN") in index.ts. */
 export const adminRouter: Router = Router();
@@ -268,7 +280,7 @@ for (const kind of LETTERHEAD_KINDS) {
   });
 }
 
-// ── Automated NAS backup (services/nasBackup.ts) ─────────────────────────────────────────────────────
+// ── Automated NAS / snapshot backup (services/nasBackup.ts) ─────────────────────────────────────────
 
 adminRouter.get("/nas-backup/status", async (_req, res) => {
   // Target health is read from the cache; a sleeping or disconnected share cannot block this request.
@@ -276,21 +288,108 @@ adminRouter.get("/nas-backup/status", async (_req, res) => {
   res.json(await getNasBackupStatus());
 });
 
+adminRouter.get("/nas-backup/history", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await getBackupHistory());
+});
+
 // The run can take a long time (DICOM copy), so it is started in the background: 202 now, progress via /status.
 adminRouter.post("/nas-backup/run", async (req, res) => {
-  if (!config.nasBackupDir) {
-    throw new HttpError(400, "NAS backup is not configured: set NAS_BACKUP_DIR in backend/.env and restart the server");
+  if (!config.nasBackupDir && !config.backupDir) {
+    throw new HttpError(400, "Backup target is not configured: set NAS_BACKUP_DIR or BACKUP_DIR in backend/.env and restart the server");
   }
   if (nasBackupRunning()) {
-    throw new HttpError(409, "A NAS backup is already running");
+    throw new HttpError(409, "A backup is already running");
   }
   const actor = req.user ? { id: req.user.id, name: req.user.fullName, role: req.user.role } : undefined;
   // runNasBackup claims the lock synchronously, so two simultaneous requests cannot both get past the check above.
   runNasBackup(`admin:${req.user?.fullName ?? "unknown"}`, actor).catch((err: unknown) => {
-    console.error("[nas-backup] manual run failed to start:", errorMessage(err));
+    console.error("[backup] manual run failed to start:", errorMessage(err));
   });
   res.setHeader("Cache-Control", "no-store");
   res.status(202).json(await getNasBackupStatus());
+});
+
+async function streamPackagedArchive(res: Response, archive: PackagedArchive): Promise<void> {
+  res.setHeader("Content-Type", "application/gzip");
+  res.setHeader("Content-Disposition", `attachment; filename="${archive.filename}"`);
+  res.setHeader("Content-Length", String(archive.archiveSizeBytes));
+  res.setHeader("X-Backup-Sha256", archive.archiveSha256);
+  res.setHeader("X-Backup-Manifest-Sha256", archive.digestSha256);
+  res.setHeader("Cache-Control", "no-store");
+
+  const stream = createReadStream(archive.archivePath);
+  const cleanup = () => {
+    stream.destroy();
+    void archive.cleanup();
+  };
+  res.once("close", cleanup);
+  stream.once("error", (err) => {
+    console.error("[backup] archive stream error:", errorMessage(err));
+    if (!res.headersSent) res.status(500).json({ error: "Failed to stream backup archive" });
+    else res.destroy();
+    void archive.cleanup();
+  });
+  stream.pipe(res);
+}
+
+adminRouter.get("/nas-backup/snapshots/:id/download", async (req, res) => {
+  const snapshotId = req.params.id ?? "";
+  if (!SNAPSHOT_ID_PATTERN.test(snapshotId)) {
+    throw new HttpError(400, "Invalid snapshot id");
+  }
+  let archive: PackagedArchive;
+  try {
+    archive = await packageSnapshotArchive(snapshotId);
+  } catch (err) {
+    if (err instanceof NasBackupError || err instanceof NasTargetError) {
+      const status = /not configured/i.test(err.message) ? 400 : /ENOENT|no such file|cannot read/i.test(err.message) ? 404 : 502;
+      throw new HttpError(status, err.message);
+    }
+    throw err;
+  }
+  await logAudit(req, {
+    action: "BACKUP_DOWNLOADED",
+    targetType: "Backup",
+    targetId: archive.snapshotId,
+    details: {
+      format: "tar.gz",
+      source: "snapshot",
+      filename: archive.filename,
+      archiveSizeBytes: archive.archiveSizeBytes,
+      archiveSha256: archive.archiveSha256,
+      manifestDigestSha256: archive.digestSha256,
+    },
+  });
+  await streamPackagedArchive(res, archive);
+});
+
+adminRouter.get("/backup/archive", async (req, res) => {
+  const actorLabel = `admin:${req.user?.fullName ?? "unknown"}`;
+  let archive: PackagedArchive;
+  try {
+    archive = await createOnDemandBackupArchive(actorLabel);
+  } catch (err) {
+    if (err instanceof NasBackupError) {
+      throw new HttpError(500, err.message);
+    }
+    throw err;
+  }
+  await logAudit(req, {
+    action: "BACKUP_DOWNLOADED",
+    targetType: "Backup",
+    targetId: archive.snapshotId,
+    details: {
+      format: "tar.gz",
+      source: "on-demand",
+      filename: archive.filename,
+      archiveSizeBytes: archive.archiveSizeBytes,
+      archiveSha256: archive.archiveSha256,
+      manifestDigestSha256: archive.digestSha256,
+      totalFiles: archive.totalFiles,
+    },
+  });
+  await streamPackagedArchive(res, archive);
 });
 
 // ── Database backup ────────────────────────────────────────────────────────────────────────────────

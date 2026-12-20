@@ -95,10 +95,11 @@ export function SystemHealthCard({ stats, error, initialLoading, refreshing, loa
           <a
             href={backupDownloadUrl()}
             download
-            className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+            title="Download portable JSON metadata snapshot (excludes attachments, signatures and DICOM binaries)"
+            className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <Download size={15} />
-            Backup
+            Export JSON
           </a>
         </div>
       </div>

@@ -476,7 +476,16 @@ export function backupDownloadUrl(): string {
   return `${api.defaults.baseURL ?? ""}/api/admin/backup`;
 }
 
-// -- Admin: automated NAS backup ----------------------------------------------------------------------
+/** Plain link: streams a verified DB (pg_dump -Fc) + DATA_DIR (.tar.gz) archive with manifest.json. */
+export function backupArchiveDownloadUrl(): string {
+  return `${api.defaults.baseURL ?? ""}/api/admin/backup/archive`;
+}
+
+export function snapshotDownloadUrl(snapshotId: string): string {
+  return `${api.defaults.baseURL ?? ""}/api/admin/nas-backup/snapshots/${encodeURIComponent(snapshotId)}/download`;
+}
+
+// -- Admin: automated NAS & snapshot backup -----------------------------------------------------------
 
 export interface NasBackupStep {
   name: string;
@@ -491,6 +500,10 @@ export interface NasBackupLast {
   status: "SUCCESS" | "FAILED" | null;
   durationMs: number | null;
   dbBackupSizeBytes: number | null;
+  totalBackupSizeBytes: number | null;
+  snapshotId: string | null;
+  digestSha256: string | null;
+  orthancIncluded: boolean;
   targetDir: string | null;
   triggeredBy: string | null;
   error: string | null;
@@ -499,11 +512,14 @@ export interface NasBackupLast {
 
 export interface NasBackupStatus {
   configured: boolean;
+  targetMode: "nas" | "local" | null;
   targetDir: string | null;
   cron: string;
   scheduleActive: boolean;
   nextRunAt: string | null;
+  retentionCount: number;
   retentionDays: number;
+  orthancMode: "auto" | "always" | "off";
   mirrorDelete: boolean;
   running: boolean;
   runningSince: string | null;
@@ -518,8 +534,36 @@ export interface NasBackupStatus {
   last: NasBackupLast | null;
 }
 
+export interface BackupSnapshotSummary {
+  id: string;
+  createdAt: string;
+  triggeredBy: string;
+  totalFiles: number;
+  totalSizeBytes: number;
+  dbSizeBytes: number;
+  dataSizeBytes: number;
+  digestSha256: string;
+  orthancIncluded: boolean;
+  orthancStorageSynced: boolean;
+}
+
+export interface BackupHistoryResponse {
+  configured: boolean;
+  targetMode: "nas" | "local" | null;
+  targetDir: string | null;
+  retentionCount: number;
+  snapshots: BackupSnapshotSummary[];
+  runs: NasBackupLast[];
+  snapshotScanError: string | null;
+}
+
 export async function fetchNasBackupStatus(options?: RequestOptions): Promise<NasBackupStatus> {
   const res = await api.get<NasBackupStatus>("/api/admin/nas-backup/status", options);
+  return res.data;
+}
+
+export async function fetchBackupHistory(options?: RequestOptions): Promise<BackupHistoryResponse> {
+  const res = await api.get<BackupHistoryResponse>("/api/admin/nas-backup/history", options);
   return res.data;
 }
 

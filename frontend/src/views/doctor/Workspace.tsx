@@ -15,7 +15,7 @@ import {
   Settings2,
   Signature,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useCurrentUser } from "../../auth/AuthContext";
 import { useBranding } from "../../branding/BrandingContext";
 import { ClinicMark } from "../../branding/ClinicMark";
@@ -24,16 +24,17 @@ import { CaseAttachments } from "../../components/CaseAttachments";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ButtonSpinner } from "../../components/Loading";
 import { useToast } from "../../components/Toast";
-import { appendDictation, useDictation } from "../../hooks/useDictation";
+import { useDictation } from "../../hooks/useDictation";
 import { usePriors } from "../../hooks/usePriors";
 import { createTemplate, getErrorMessage, signReport, studyDownloadUrl } from "../../lib/api";
 import { accessionOf, formatAgeGender, formatStamp, splitDoctorName } from "../../lib/format";
-import { insertTemplate } from "../../lib/templateInsert";
+import { hasVisibleReportText, sanitizeReportHtml, toEditorHtml } from "../../lib/reportFormat";
 import type { CaseRecord, ReportTemplate } from "../../types/case";
 import { AddendumSection } from "./AddendumSection";
 import { DicomViewerFrame } from "./DicomViewerFrame";
 import { MySignatureModal } from "./MySignatureModal";
 import { PriorStudiesPanel } from "./PriorStudiesPanel";
+import { ReportEditor, type ReportEditorHandle } from "./ReportEditor";
 import { TemplateSelector } from "./TemplateSelector";
 import { TemplatesManager } from "./TemplatesManager";
 
@@ -66,15 +67,13 @@ export function Workspace({
   // A signed report is locked immediately (the server enforces it too): only addenda can follow.
   const locked = c.lockedAt !== null;
 
-  const [reportText, setReportText] = useState(c.reportText ?? "");
+  const [reportText, setReportText] = useState(() => toEditorHtml(c.reportText));
   // The reporting doctor is the signed-in user (accounting is attributed by this name).
   const [doctorName, setDoctorName] = useState(user.fullName);
   const [submitting, setSubmitting] = useState(false);
   const [signatureOpen, setSignatureOpen] = useState(false);
 
-  // Where "Insert template" goes: the editor's last known selection (kept while focus is in the template menu).
-  const editorRef = useRef<HTMLTextAreaElement>(null);
-  const selectionRef = useRef<{ start: number; end: number } | null>(null);
+  const editorRef = useRef<ReportEditorHandle>(null);
 
   // Below lg only one pane is visible at a time. On lg+ the right-hand report panel can be collapsed.
   const [mobileTab, setMobileTab] = useState<"viewer" | "report">("viewer");
@@ -105,25 +104,21 @@ export function Workspace({
 
   const dictation = useDictation({
     onFinal: (text) => {
-      setReportText((prev) => appendDictation(prev, text));
-      selectionRef.current = null; // dictation lands at the end, so the next template is appended there too
+      editorRef.current?.insertDictationText(text);
     },
     onError: (message) => toast.error(message),
   });
 
-  const canSign = !locked && !submitting && reportText.trim() !== "" && doctorName.trim() !== "";
+  const hasReportContent = hasVisibleReportText(reportText);
+  const canSign = !locked && !submitting && hasReportContent && doctorName.trim() !== "";
 
   /**
-   * Inserts the template at the caret, or appends it when the editor was never focused. An empty report simply takes
-   * the template. The only destructive case is replacing a non-blank selection, which asks first.
+   * Inserts a template at the active caret/selection (or replaces a non-blank selection after confirmation).
+   * Plain-text templates are converted to sanitized HTML preserving all line breaks and section headings.
    */
   async function applyTemplate(t: ReportTemplate) {
     if (locked) return;
-    const sel = selectionRef.current;
-    const start = sel ? Math.min(sel.start, reportText.length) : reportText.length;
-    const end = sel ? Math.min(sel.end, reportText.length) : reportText.length;
-
-    if (end > start && reportText.slice(start, end).trim() !== "") {
+    if (editorRef.current?.hasNonEmptySelection()) {
       const ok = await confirm({
         title: "Replace the selected text?",
         message: `The selected text will be replaced by the template “${t.title}”.`,
@@ -133,16 +128,7 @@ export function Workspace({
       if (!ok) return;
     }
 
-    const result = insertTemplate(reportText, t.content, start, end);
-    setReportText(result.text);
-    selectionRef.current = { start: result.caret, end: result.caret };
-    // The editor is uncontrolled by caret: put the caret after the inserted text once React has committed the value.
-    requestAnimationFrame(() => {
-      const el = editorRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(result.caret, result.caret);
-    });
+    editorRef.current?.insertTemplateContent(t.content);
   }
 
   function openSaveAsTemplate() {
@@ -152,10 +138,11 @@ export function Workspace({
 
   async function handleSaveAsTemplate() {
     const title = newTemplateTitle.trim();
-    if (!title || reportText.trim() === "") return;
+    const content = sanitizeReportHtml(reportText);
+    if (!title || !hasVisibleReportText(content)) return;
     setSavingTemplate(true);
     try {
-      const created = await createTemplate({ title, modality: c.modality, content: reportText.trim() });
+      const created = await createTemplate({ title, modality: c.modality, content });
       await onTemplatesChanged();
       setSaveOpen(false);
       toast.success(`Template saved: ${created.title}`);
@@ -178,7 +165,7 @@ export function Workspace({
     if (!ok) return;
     setSubmitting(true);
     try {
-      const updated = await signReport(c.id, reportText.trim(), doctorName.trim());
+      const updated = await signReport(c.id, sanitizeReportHtml(reportText), doctorName.trim());
       toast.success(`Report finalized: ${c.patientName}`);
       onSigned(updated);
     } catch (err) {
@@ -211,24 +198,21 @@ export function Workspace({
     setReportHidden((hidden) => !hidden);
   }, []);
 
-  // Ctrl/Cmd+B toggles the right-hand Report panel without reloading the OHIF iframe.
+  // Ctrl/Cmd+B toggles the right-hand Report panel when focus is outside an editable field (inside TipTap it toggles Bold).
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       if (e.key.toLowerCase() !== "b") return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.closest(".ProseMirror"))) {
+        return;
+      }
       e.preventDefault();
       toggleReportPanel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleReportPanel]);
-
-  function onEditorKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-      e.preventDefault();
-      void handleSign();
-    }
-  }
 
   const iconBtn =
     "inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2 py-0.5 text-xs font-medium text-slate-300 hover:bg-slate-800";
@@ -519,7 +503,7 @@ export function Workspace({
           </div>
 
           {/* Editor */}
-          <div className="flex min-h-[18rem] flex-1 flex-col px-4 py-3">
+          <div className="flex min-h-[18rem] min-w-0 flex-1 flex-col px-4 py-3">
             <div className="mb-1 flex items-center justify-between">
               <label htmlFor="report-editor" className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                 Report
@@ -572,7 +556,7 @@ export function Workspace({
                 <button
                   type="button"
                   onClick={openSaveAsTemplate}
-                  disabled={locked || reportText.trim() === ""}
+                  disabled={locked || !hasReportContent}
                   title="Save the current text as a template"
                   className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
                 >
@@ -619,23 +603,16 @@ export function Workspace({
                 </button>
               </form>
             )}
-            <textarea
+            <ReportEditor
               id="report-editor"
               ref={editorRef}
               value={reportText}
-              onChange={(e) => setReportText(e.target.value)}
-              onSelect={(e) => {
-                selectionRef.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd };
-              }}
-              onKeyDown={onEditorKeyDown}
+              onChange={setReportText}
               readOnly={locked}
-              spellCheck
+              listening={dictation.listening}
               placeholder="Findings and impression"
-              className={`${locked ? "min-h-[10rem]" : "min-h-[14rem]"} w-full flex-1 resize-none rounded-lg border bg-slate-900 p-3 text-[15px] leading-relaxed text-slate-300 outline-none placeholder:text-slate-600 focus:ring-2 read-only:opacity-80 ${
-                dictation.listening
-                  ? "border-red-500/50 focus:border-red-500 focus:ring-red-500/30"
-                  : "border-slate-800 focus:border-sky-500 focus:ring-sky-500/30"
-              }`}
+              minHeightClass={locked ? "min-h-[10rem]" : "min-h-[14rem]"}
+              onSubmitShortcut={() => void handleSign()}
             />
             {locked && <AddendumSection caseRecord={c} onUpdated={onCaseUpdated} />}
             {dictation.listening && (

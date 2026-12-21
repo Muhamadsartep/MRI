@@ -1,26 +1,49 @@
-import { CalendarRange } from "lucide-react";
-import { useId, useState } from "react";
+import { CalendarRange, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ALL_DATES, dateFilterLabel, type DateFilter } from "../lib/dateFilter";
 
 const today = { kind: "today" } as const;
 const presets = [
   { label: "Today", value: today },
   { label: "Yesterday", value: { kind: "yesterday" } },
-  { label: "7 days", value: { kind: "week" } },
-  { label: "All dates", value: ALL_DATES },
+  { label: "7d", value: { kind: "week" } },
+  { label: "All", value: ALL_DATES },
 ] as const satisfies readonly { label: string; value: DateFilter }[];
 
-const off = "border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800";
-const on = "border-sky-600 bg-sky-50 text-sky-800 dark:border-sky-500/60 dark:bg-sky-500/15 dark:text-sky-300";
-const input = "num rounded-md border border-slate-300 bg-white px-2 py-1 text-xs [color-scheme:light] dark:border-slate-700 dark:bg-slate-950 dark:[color-scheme:dark]";
+const inputCls =
+  "num h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 [color-scheme:light] outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:[color-scheme:dark]";
 
-export function WorklistDateFilters({ value, onChange }: { value: DateFilter; onChange: (value: DateFilter) => void }) {
+interface WorklistDateFiltersProps {
+  value: DateFilter;
+  onChange: (value: DateFilter) => void;
+  /** Horizontal alignment of the custom range popover relative to its trigger. */
+  popoverAlign?: "left" | "right";
+}
+
+export function WorklistDateFilters({ value, onChange, popoverAlign = "right" }: WorklistDateFiltersProps) {
   const rangeId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const invalidRange = Boolean(from && to && from > to);
   const hasRange = value.kind === "range";
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
   function toggleRange() {
     if (!open) {
@@ -31,8 +54,12 @@ export function WorklistDateFilters({ value, onChange }: { value: DateFilter; on
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div role="group" aria-label="Baghdad date presets" className="flex flex-wrap items-center gap-1">
+    <div ref={rootRef} className="relative flex flex-wrap items-center gap-1.5">
+      <div
+        role="group"
+        aria-label="Baghdad date presets"
+        className="inline-flex h-9 items-center rounded-lg bg-slate-100/80 p-0.5 dark:bg-slate-900 dark:ring-1 dark:ring-slate-800"
+      >
         {presets.map(({ label, value: preset }) => {
           const active = value.kind === preset.kind;
           return (
@@ -40,29 +67,76 @@ export function WorklistDateFilters({ value, onChange }: { value: DateFilter; on
               key={preset.kind}
               type="button"
               aria-pressed={active}
-              className={`rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${active ? on : off}`}
-              onClick={() => { onChange(preset); setOpen(false); }}
+              className={`h-8 rounded-md px-2.5 text-xs whitespace-nowrap transition-colors ${
+                active
+                  ? "bg-white font-medium text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+              }`}
+              onClick={() => {
+                onChange(preset);
+                setOpen(false);
+              }}
             >
               {label}
             </button>
           );
         })}
       </div>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={open ? rangeId : undefined}
-        onClick={toggleRange}
-        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${hasRange ? on : off}`}
-      >
-        <CalendarRange size={14} aria-hidden="true" />
-        {hasRange ? `Date range: ${dateFilterLabel(value)}` : "Date range"}
-      </button>
+
+      {hasRange ? (
+        <div className="inline-flex h-9 items-center rounded-lg bg-sky-50 text-sky-700 ring-1 ring-sky-200/80 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? rangeId : undefined}
+            aria-label={`Date range: ${dateFilterLabel(value)}`}
+            title="Date range"
+            onClick={toggleRange}
+            className="inline-flex h-full items-center gap-1.5 rounded-l-lg pl-2.5 pr-1.5 text-xs font-medium whitespace-nowrap hover:bg-sky-100/60 dark:hover:bg-sky-500/20"
+          >
+            <CalendarRange size={14} aria-hidden="true" />
+            <span className="num">{dateFilterLabel(value)}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Clear date range"
+            title="Clear date range"
+            onClick={() => {
+              setFrom("");
+              setTo("");
+              onChange(today);
+              setOpen(false);
+            }}
+            className="inline-flex h-full items-center justify-center rounded-r-lg px-1.5 text-sky-600 hover:bg-sky-100/80 hover:text-sky-900 dark:text-sky-300 dark:hover:bg-sky-500/25 dark:hover:text-white"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? rangeId : undefined}
+          aria-label="Date range"
+          title="Date range"
+          onClick={toggleRange}
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+            open
+              ? "bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100"
+              : "text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          }`}
+        >
+          <CalendarRange size={16} aria-hidden="true" />
+        </button>
+      )}
+
       {open && (
         <form
           id={rangeId}
           aria-label="Custom date range"
-          className="flex basis-full flex-wrap items-end gap-x-2 gap-y-1 rounded-md border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900"
+          className={`absolute top-full z-30 mt-2 flex w-max max-w-[calc(100vw-2rem)] flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-lg shadow-slate-900/10 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/40 ${
+            popoverAlign === "left" ? "left-0" : "right-0"
+          }`}
           onSubmit={(event) => {
             event.preventDefault();
             if (!invalidRange && (from || to)) {
@@ -71,24 +145,24 @@ export function WorklistDateFilters({ value, onChange }: { value: DateFilter; on
             }
           }}
         >
-          <label className="grid gap-1 text-xs">
+          <label className="grid gap-1 text-xs font-medium text-slate-600 dark:text-slate-400">
             From
-            <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className={input} />
+            <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className={inputCls} />
           </label>
-          <label className="grid gap-1 text-xs">
+          <label className="grid gap-1 text-xs font-medium text-slate-600 dark:text-slate-400">
             To
-            <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className={input} />
+            <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className={inputCls} />
           </label>
           <button
             type="submit"
             disabled={invalidRange || (!from && !to)}
-            className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-50"
+            className="h-8 rounded-lg bg-sky-600 px-3 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-50"
           >
             Apply
           </button>
           <button
             type="button"
-            className={`rounded-md border px-2.5 py-1 text-xs font-medium ${off}`}
+            className="h-8 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             onClick={() => {
               setFrom("");
               setTo("");
@@ -98,7 +172,7 @@ export function WorklistDateFilters({ value, onChange }: { value: DateFilter; on
           >
             Clear
           </button>
-          <span className="text-xs text-slate-500 dark:text-slate-400">Baghdad dates, inclusive</span>
+          <span className="basis-full text-[11px] text-slate-500 dark:text-slate-400">Baghdad dates, inclusive</span>
           {invalidRange && <p role="alert" className="basis-full text-xs text-red-600 dark:text-red-400">From must be on or before To.</p>}
         </form>
       )}

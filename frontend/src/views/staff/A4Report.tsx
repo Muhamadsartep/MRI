@@ -108,32 +108,32 @@ export function ReportSheet({ branding, report: c, accession, qrValue }: {
 
       {/* Clinical history */}
       {history && (
-        <section className="mt-4 break-inside-avoid">
+        <section className="mt-4 min-w-0 break-inside-avoid">
           <SectionTitle>Clinical history</SectionTitle>
-          <p className="rounded-md border border-slate-200 px-3 py-2 text-[11.5px] leading-[1.55] whitespace-pre-wrap text-slate-800">
+          <p className="rounded-md border border-slate-200 px-3 py-2 text-[11.5px] leading-[1.55] whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-800">
             {history}
           </p>
         </section>
       )}
 
       {/* Report body */}
-      <section className="mt-5 flex-1">
+      <section className="mt-5 min-w-0 flex-1">
         <SectionTitle>Report</SectionTitle>
         <ReportBody text={c.reportText?.trim() || "No report text."} className="text-[12.5px] leading-[1.65] text-slate-900" />
       </section>
 
       {/* Addenda added after sign-off, oldest first */}
       {addendums.length > 0 && (
-        <section className="mt-6">
+        <section className="mt-6 min-w-0">
           <SectionTitle>Addenda (added after sign-off)</SectionTitle>
           <ol className="space-y-3">
             {addendums.map((a, i) => (
-              <li key={`${a.createdAt}-${i}`} className="break-inside-avoid border-l-2 border-sky-700 pl-3">
+              <li key={`${a.createdAt}-${i}`} className="min-w-0 break-inside-avoid border-l-2 border-sky-700 pl-3">
                 <p className="text-[9.5px] font-semibold text-slate-600">
                   Addendum {i + 1} · <span className="num">{formatDateTime(a.createdAt)}</span> ·{" "}
                   {splitDoctorName(a.doctorName).name}
                 </p>
-                <p className="mt-0.5 text-[12px] leading-[1.6] whitespace-pre-wrap text-slate-900">{a.text}</p>
+                <p className="mt-0.5 text-[12px] leading-[1.6] whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-900">{a.text}</p>
               </li>
             ))}
           </ol>

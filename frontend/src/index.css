@@ -48,6 +48,92 @@
   letter-spacing: -0.01em;
 }
 
+/* Shared rich-text & legacy report typography (editor, A4 print, print preview, public QR, prior studies). */
+.report-prose {
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.report-prose .ProseMirror,
+.report-prose.ProseMirror {
+  outline: none;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.report-prose p {
+  margin: 0 0 0.5em;
+}
+.report-prose p:last-child {
+  margin-bottom: 0;
+}
+.report-prose h3 {
+  margin: 0.75em 0 0.25em;
+  font-size: 0.95em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.report-prose h3:first-child {
+  margin-top: 0;
+}
+.report-prose h4 {
+  margin: 0.55em 0 0.2em;
+  font-size: 0.95em;
+  font-weight: 600;
+}
+.report-prose h4:first-child {
+  margin-top: 0;
+}
+.report-prose ul {
+  margin: 0.35em 0 0.6em;
+  padding-left: 1.4em;
+  list-style-type: disc;
+}
+.report-prose ol {
+  margin: 0.35em 0 0.6em;
+  padding-left: 1.45em;
+  list-style-type: decimal;
+}
+.report-prose li {
+  margin: 0.15em 0;
+}
+.report-prose li > p {
+  margin: 0;
+}
+.report-prose ul ul {
+  list-style-type: circle;
+  margin: 0.15em 0;
+}
+.report-prose ol ol {
+  list-style-type: lower-alpha;
+  margin: 0.15em 0;
+}
+.report-prose strong {
+  font-weight: 700;
+}
+.report-prose em {
+  font-style: italic;
+}
+.report-prose u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.report-prose--dark h3,
+.report-prose--dark h4,
+.report-prose--dark strong {
+  color: #f1f5f9;
+}
+.report-prose--light h3,
+.report-prose--light h4,
+.report-prose--light strong {
+  color: #0f172a;
+}
+
 /* Loading feedback: paint colors are constant; only transform and opacity animate. */
 .app-loading {
   inset: 0;

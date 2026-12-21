@@ -262,8 +262,20 @@ export interface UploadCaseInput {
   assignedDoctorId?: string;
 }
 
-/** `deduplicated` is true when the study already existed (e.g. auto-pushed) and was merged into that case. */
-export type UploadedCase = CaseRecord & { deduplicated?: boolean };
+/** `deduplicated`/`merged` is true when the study already existed and was merged into that case. */
+export interface ExistingCaseSummary {
+  id: string;
+  patientName: string;
+  accessionNumber: string;
+  status: string;
+  createdAt: string;
+}
+
+export type UploadedCase = CaseRecord & {
+  deduplicated?: boolean;
+  merged?: boolean;
+  existingCase?: ExistingCaseSummary;
+};
 
 export async function uploadCase(
   input: UploadCaseInput,

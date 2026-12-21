@@ -1,4 +1,4 @@
-import { CloudUpload, RefreshCw, Search, Wallet, X } from "lucide-react";
+import { AlertTriangle, CloudUpload, RefreshCw, Search, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { Pager } from "../../components/Pager";
@@ -11,7 +11,8 @@ import { useUploadQueue } from "../../hooks/useUploadQueue";
 import { useWorklistPageSize, useWorklistSort } from "../../hooks/useWorklistPreferences";
 import { deleteCase, getErrorMessage } from "../../lib/api";
 import type { UploadCaseWithAttachmentsInput } from "../../lib/attachments";
-import type { DateFilter } from "../../lib/dateFilter";
+import { ALL_DATES, type DateFilter } from "../../lib/dateFilter";
+import { accessionOf, formatDateTime } from "../../lib/format";
 import type { CaseSummary } from "../../types/case";
 import { CaseDetailsModal } from "./CaseDetailsModal";
 import { CasesTable } from "./CasesTable";
@@ -50,6 +51,11 @@ export function StaffView() {
   const [editing, setEditing] = useState<CaseSummary | null>(null);
   const [receipt, setReceipt] = useState<CaseSummary | null>(null);
   const [shiftOpen, setShiftOpen] = useState(false);
+  const [duplicateAlert, setDuplicateAlert] = useState<{
+    patientName: string;
+    accessionNumber: string;
+    createdAt: string;
+  } | null>(null);
   const showShiftSummary = useShowShiftSummary();
   useEffect(() => {
     if (!showShiftSummary) setShiftOpen(false);
@@ -59,9 +65,17 @@ export function StaffView() {
   const queue = useUploadQueue({
     onCompleted: (created) => {
       upsert(created);
-      toast.success(
-        created.deduplicated ? `${created.patientName}: merged into existing study` : `${created.patientName}: study stored`,
-      );
+      const isDuplicate = Boolean(created.deduplicated || created.merged);
+      if (isDuplicate) {
+        const existingName = created.existingCase?.patientName ?? created.patientName;
+        const accessionNumber = created.existingCase?.accessionNumber ?? accessionOf(created);
+        const createdAt = created.existingCase?.createdAt ?? created.createdAt;
+        const message = `Sorry, this study is already uploaded under: ${existingName}.`;
+        setDuplicateAlert({ patientName: existingName, accessionNumber, createdAt });
+        toast.warning(message, { sticky: true });
+      } else {
+        toast.success(`${created.patientName}: study stored`);
+      }
       void refresh(true);
     },
     onFailed: (job, message) => {
@@ -111,27 +125,31 @@ export function StaffView() {
             {failedCount > 0 && ` · ${failedCount} failed`}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => void refresh()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            aria-label="Refresh"
+            title="Refresh"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
-            <RefreshCw size={15} aria-hidden="true" />
-            Refresh
+            <RefreshCw size={16} aria-hidden="true" className={loading ? "animate-spin" : ""} />
           </button>
-          {showShiftSummary && <button
-            type="button"
-            onClick={() => setShiftOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <Wallet size={15} />
-            Shift summary
-          </button>}
+          {showShiftSummary && (
+            <button
+              type="button"
+              onClick={() => setShiftOpen(true)}
+              aria-label="Shift summary"
+              title="Shift summary"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            >
+              <Wallet size={16} aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setUploadOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-700"
+            className="ml-1 inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-sky-700"
           >
             <CloudUpload size={15} />
             New study
@@ -139,9 +157,9 @@ export function StaffView() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-start gap-2 border-y border-slate-200 py-2 dark:border-slate-800">
-        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-slate-300 bg-white px-2.5 focus-within:ring-1 focus-within:ring-sky-600 sm:min-w-72 sm:flex-none dark:border-slate-700 dark:bg-slate-950">
-          <Search size={16} aria-hidden="true" className="shrink-0 text-slate-500" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-slate-200/90 bg-white px-3 transition-colors focus-within:border-sky-500 focus-within:ring-2 focus-within:ring-sky-500/15 sm:max-w-xs dark:border-slate-800 dark:bg-slate-950">
+          <Search size={15} aria-hidden="true" className="shrink-0 text-slate-400 dark:text-slate-500" />
           <input
             type="text"
             aria-label="Search patients and studies"
@@ -149,16 +167,56 @@ export function StaffView() {
             maxLength={200}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            className="min-w-0 flex-1 py-1.5 text-sm outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
           />
           {searchInput && (
-            <button type="button" aria-label="Clear search" onClick={() => { setSearchInput(""); setSearch(""); }} className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">
-              <X size={15} aria-hidden="true" />
+            <button type="button" aria-label="Clear search" onClick={() => { setSearchInput(""); setSearch(""); }} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
+              <X size={14} aria-hidden="true" />
             </button>
           )}
         </div>
-        <WorklistDateFilters value={dateFilter} onChange={setDateFilter} />
+        <WorklistDateFilters value={dateFilter} onChange={setDateFilter} popoverAlign="right" />
       </div>
+
+      {duplicateAlert && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 shadow-xs dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-100"
+        >
+          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="font-semibold">
+              Sorry, this study is already uploaded under: {duplicateAlert.patientName}.
+            </p>
+            <p className="text-xs text-amber-800 dark:text-amber-200/90">
+              Accession <span className="num font-medium">{duplicateAlert.accessionNumber}</span> · Registered{" "}
+              <span className="num">{formatDateTime(duplicateAlert.createdAt)}</span>.
+              {dateFilter.kind !== "all" && (
+                <>
+                  {" "}
+                  If you do not see it under the current date filter,{" "}
+                  <button
+                    type="button"
+                    onClick={() => setDateFilter(ALL_DATES)}
+                    className="font-semibold underline hover:text-amber-950 dark:hover:text-white"
+                  >
+                    show all dates
+                  </button>
+                  .
+                </>
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDuplicateAlert(null)}
+            aria-label="Dismiss duplicate study warning"
+            className="shrink-0 rounded-lg p-1 text-amber-700 hover:bg-amber-200/60 hover:text-amber-950 dark:text-amber-300 dark:hover:bg-amber-900/60 dark:hover:text-white"
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {error && cases.length > 0 && (
         <p className="rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">

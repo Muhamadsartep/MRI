@@ -420,7 +420,7 @@ Orthanc `POST /instances`; the backend reads the resulting study (UID, descripti
 **upserts on `studyInstanceUid`**: an existing case (e.g. already auto-pushed) is merged instead of duplicated —
 a `PENDING` case receives the staff-entered fields (blank form fields never wipe scanner values), a signed/printed
 case keeps its clinical and billing data and only gets the study metadata. Response: `201` created / `200`
-merged, with `deduplicated: boolean`. Orthanc failures surface as `502`. The frontend queues uploads in the
+merged, with `deduplicated: boolean`, `merged: boolean`, and `existingCase?: { id, patientName, accessionNumber, status, createdAt }`. Orthanc failures surface as `502`. The frontend queues uploads in the
 background (2 concurrent, progress rows in the worklist).
 
 **Temp-file lifecycle** (`services/tempFiles.ts`): the staging folder is created per upload (so a system tmp cleaner
@@ -434,9 +434,11 @@ Keep `os.tmpdir()` on disk-backed storage with room for 500 MB per concurrent up
 
 ### 6.3 Report signing, immutability, addenda
 - `PATCH` (or `PUT`) `/api/cases/:id/report` `{reportText, doctorName}` (DOCTOR/ADMIN): allowed only while
-  `status = PENDING` and `lockedAt IS NULL`; sets `reportText`, `doctorName`, `status=REPORTED`, `reportedAt` and
+  `status = PENDING` and `lockedAt IS NULL`; sanitizes `reportText` via `services/reportSanitizer.ts` (plain text passes
+  through verbatim; HTML markup is strictly filtered to `p, br, strong, em, u, ul, ol, li, h3, h4` with zero attributes,
+  rejecting empty markup with 400); sets `reportText`, `doctorName`, `status=REPORTED`, `reportedAt` and
   **`lockedAt` = now** in one step, and records **`signedById`** = the signed-in user. Any later attempt ⇒ **403** "Report is signed and locked".
-  `PATCH /api/cases/:id` rejects `reportText` outright (400 before signing, 403 after).
+  `PATCH /api/cases/:id` rejects `reportText` outright (400 before signing, 403 after). Template writes (`POST`/`PUT`/`PATCH /api/report-templates`) apply the same sanitizer.
 - `PATCH /api/cases/:id/print` (STAFF/ADMIN): only for non-PENDING cases; sets `status=PRINTED` (and `lockedAt` if
   somehow unset).
 - **Addenda**: `POST /api/cases/:id/addendums` `{text}` (DOCTOR/ADMIN) is allowed only after signing (409 otherwise),
@@ -745,7 +747,7 @@ non-API GETs). Each portal is a `React.lazy` chunk; `react-vendor` is a separate
 |---|---|---|---|
 | `/login` | `views/login/LoginPage` | public | Compact card; redirects signed-in users to their portal. |
 | `/staff` | `views/staff/StaffView` | STAFF, ADMIN | Worklist table (sortable, keyboard-navigable), upload queue, details/receipt/print/delete, shift summary. |
-| `/doctor` | `views/doctor/DoctorView` + `Workspace` | DOCTOR, ADMIN | Worklist (Pending/Finalized, My Cases/All Available) and the split OHIF + report workspace. **Always dark** (reading-room palette), also for Admin. Reporting toolbar: **Insert template (MODALITY)…** selector (`TemplateSelector`; inserts at the caret / replaces the selection, appends with a blank-line separator otherwise, empty report ⇒ just the template; a `ConfirmDialog` appears **only** when the insertion would replace a non-blank selection; logic in `lib/templateInsert.ts`) and a **My signature** button (`MySignatureModal` + `components/SignatureField`; amber dot while no image is set). |
+| `/doctor` | `views/doctor/DoctorView` + `Workspace` | DOCTOR, ADMIN | Worklist (Pending/Finalized, My Cases/All Available) and the split OHIF + report workspace. **Always dark** (reading-room palette), also for Admin. Includes a toolbar collapse toggle (`Ctrl+B` outside the editor) to expand OHIF to 100% width without reloading the iframe. Reporting editor (`ReportEditor`, TipTap): minimal clinical toolbar (Bold, Italic, Underline, H3/H4 headings, Bullet/Numbered lists, Undo/Redo) with `DOMPurify` allowlist sanitization (`lib/reportFormat.ts`) and backwards-compatible plain-text template insertion (`TemplateSelector`). Includes a **My signature** button (`MySignatureModal` + `components/SignatureField`; amber dot while no image is set). |
 | `/admin` | `views/admin/AdminView` | ADMIN | Tabs: Overview (KPIs, doctor payouts, system health/JSON export, **Backup & Disaster Recovery card** (`NasBackupCard`: target mode/folder, schedule + next run, retention count, Orthanc mode, last run time/duration/size/SHA-256 digest, **Backup Now**, **Download DB + Data (.tar.gz)**, and **Backup History** snapshot table with per-snapshot `.tar.gz` download; no restore UI for safety), branding), Accounting, Exam catalog, Users (edit modal has **Medical title** and the **Signature & Stamp** uploader for DOCTOR/ADMIN accounts), Audit log. |
 | `/report/:token` | `views/public/PublicReportPage` | public | QR verification page; no providers, no chrome. |
 | `/` and unknown | redirect to the user's portal or `/login` | | |
@@ -792,7 +794,7 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 |---|---|---|---|
 | **`GET /api/cases`** | STAFF, DOCTOR, ADMIN | `page` (1), `pageSize` (25, clamped 10–100), `datePreset=today\|yesterday\|7days\|all`, `from`/`to` (inclusive Baghdad calendar days `YYYY-MM-DD`, either may be omitted), `search`, `sortBy=receivedAt\|createdAt\|patientName\|priority\|reportStatus\|billingStatus`, `sortDir=asc\|desc`, `status` (one/comma list), `scope=mine\|all` (DOCTOR), optional `view=summary\|counts` | `{items,total,page,pageSize,totalPages,statusCounts}`. Default rows still include `attachmentCount`, addenda, viewer URL and signer. `summary` returns table, billing and receipt fields plus `attachmentCount`; `counts` returns empty `items`/`cases` with the same metadata. Legacy date parameters and `cases`/`limit` aliases are unchanged; legacy `limit` accepts the same inputs but responses are now capped at 100 rows. |
 | `GET /api/cases/:id` | STAFF, DOCTOR, ADMIN | — | Doctor isolation applies. Includes `attachmentCount`. For `DOCTOR` the billing/contact fields (`price`, `discount`, `finalPrice`, `paymentStatus`, `paidAmount`, `patientPhone`, `reportToken`) are omitted from this and every other doctor-facing case payload (§5.3). |
-| `POST /api/cases/upload` | STAFF, ADMIN | multipart: `file` (.zip ≤ 500 MB) + `patientName`*, `modality`*, `bodyPart`*, `patientAge`, `patientGender`, `urgency`, `clinicalNotes`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, `price`, `discount`, `paymentStatus`, `paidAmount`, **`assignedDoctorId`** | Upserts on `studyInstanceUid` (§6.2). 201/200 + `deduplicated`. |
+| `POST /api/cases/upload` | STAFF, ADMIN | multipart: `file` (.zip ≤ 500 MB) + `patientName`*, `modality`*, `bodyPart`*, `patientAge`, `patientGender`, `urgency`, `clinicalNotes`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, `price`, `discount`, `paymentStatus`, `paidAmount`, **`assignedDoctorId`** | Upserts on `studyInstanceUid` (§6.2). 201/200 + `deduplicated`, `merged`, `existingCase?`. |
 | `PATCH /api/cases/:id` | STAFF, ADMIN | any of `paymentStatus`, `paidAmount`, `discount`, `price`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, **`assignedDoctorId`** (`null` = unassign) | Billing/identity/assignment corrections. `reportText` is rejected. |
 | **`DELETE /api/cases/:id`** | STAFF, ADMIN | — | §6.8. Returns `{deleted, id, orthancDeleted}`. 403 for Staff on locked/non-PENDING cases. |
 | `PATCH` or `PUT /api/cases/:id/report` | DOCTOR, ADMIN | `{reportText, doctorName}` | Signs and locks (§6.3). 403 if already locked or assigned elsewhere. |
@@ -1066,3 +1068,12 @@ user profile. The service runs the built Node entry point with `backend/` as its
   Admin history & `.tar.gz` archive/snapshot downloads (`/api/admin/backup/archive`, `/api/admin/nas-backup/history`,
   `/api/admin/nas-backup/snapshots/:id/download`), and verified CLI restore scripts `scripts/restore-backup.sh` and
   `scripts/restore-backup.ps1` (§§6.13, 7, 8.5, 9). No schema change.
+- 2026-12-21 — Rich-text clinical report editor & wrapping fixes: replaced plain `<textarea>` in `Workspace` and
+  `TemplatesManager` with TipTap `ReportEditor` (Bold, Italic, Underline, H3/H4, Bullet/Numbered lists, Undo/Redo),
+  dual HTML allowlist sanitization (`services/reportSanitizer.ts` on sign/template routes + `DOMPurify` in `ReportBody`),
+  line-wrapping/overflow fixes across editor, `A4Report`, `PublicReportPage` and `PriorStudiesPanel`, plus collapsible
+  Doctor report panel (`Ctrl+B` outside editor) and minimalist `LoginPage` redesign (§§6.3, 7). No schema change.
+- 2026-12-21 — Worklist header/filter redesign (`StaffView`, `DoctorView`, `WorklistDateFilters`) and duplicate-study
+  upload alert: `POST /api/cases/upload` returns `merged` and `existingCase` (`id`, `patientName`, `accessionNumber`,
+  `status`, `createdAt`) on `StudyInstanceUID` match; `StaffView` and `Toast` surface a persistent warning with the
+  existing patient name and a one-click "show all dates" shortcut (§§6.2, 8.2). No schema change.

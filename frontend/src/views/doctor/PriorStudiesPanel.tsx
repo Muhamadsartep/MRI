@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, ExternalLink, FileText, History } from "lucide-react";
 import { useState } from "react";
 import { StatusBadge } from "../../components/Badges";
+import { ReportBody } from "../../components/ReportBody";
 import { formatDateTime, splitDoctorName } from "../../lib/format";
 import type { CaseRecord } from "../../types/case";
 
@@ -57,11 +58,9 @@ export function PriorStudiesPanel({ priors }: PriorStudiesPanelProps) {
                 </div>
 
                 {previewing && (
-                  <div className="border-t border-slate-800 px-3 py-2">
+                  <div className="min-w-0 border-t border-slate-800 px-3 py-2">
                     {p.reportText ? (
-                      <p className="max-h-48 overflow-y-auto text-sm leading-relaxed whitespace-pre-wrap text-slate-300">
-                        {p.reportText}
-                      </p>
+                      <ReportBody text={p.reportText} tone="dark" className="max-h-48 overflow-y-auto text-sm leading-relaxed" />
                     ) : (
                       <p className="text-sm text-slate-500 italic">No report.</p>
                     )}

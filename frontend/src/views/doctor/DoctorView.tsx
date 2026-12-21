@@ -118,13 +118,14 @@ export function DoctorView() {
               type="button"
               onClick={() => void refresh()}
               aria-label="Refresh"
-              className="rounded-md border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+              title="Refresh"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
             >
-              <RefreshCw size={15} />
+              <RefreshCw size={16} aria-hidden="true" className={loading ? "animate-spin" : ""} />
             </button>
           </div>
           <div className="mb-3 shrink-0">
-            <WorklistDateFilters value={dateFilter} onChange={setDateFilter} />
+            <WorklistDateFilters value={dateFilter} onChange={setDateFilter} popoverAlign="left" />
           </div>
           <div className="min-h-0 flex-1">{renderWorklist("full")}</div>
         </div>
@@ -149,7 +150,7 @@ export function DoctorView() {
               </button>
             </div>
             <div className="mb-3 shrink-0">
-              <WorklistDateFilters value={dateFilter} onChange={setDateFilter} />
+              <WorklistDateFilters value={dateFilter} onChange={setDateFilter} popoverAlign="left" />
             </div>
             <div className="min-h-0 flex-1">{renderWorklist("compact")}</div>
           </div>

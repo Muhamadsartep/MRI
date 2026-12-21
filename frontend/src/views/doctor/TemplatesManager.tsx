@@ -4,7 +4,9 @@ import { ButtonSpinner } from "../../components/Loading";
 import { Modal } from "../../components/Modal";
 import { useToast } from "../../components/Toast";
 import { createTemplate, deleteTemplate, getErrorMessage, updateTemplate, type TemplateInput } from "../../lib/api";
+import { hasVisibleReportText, sanitizeReportHtml, toEditorHtml } from "../../lib/reportFormat";
 import { MODALITIES, type Modality, type ReportTemplate } from "../../types/case";
+import { ReportEditor } from "./ReportEditor";
 
 type Filter = "ALL" | Modality;
 type Selection = { kind: "none" } | { kind: "new" } | { kind: "existing"; id: string };
@@ -45,7 +47,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
 
   function openExisting(t: ReportTemplate) {
     setSelection({ kind: "existing", id: t.id });
-    setDraft({ title: t.title, modality: t.modality, content: t.content });
+    setDraft({ title: t.title, modality: t.modality, content: toEditorHtml(t.content) });
     setConfirmDelete(false);
   }
 
@@ -55,7 +57,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
     setConfirmDelete(false);
   }
 
-  const valid = draft.title.trim() !== "" && draft.content.trim() !== "";
+  const valid = draft.title.trim() !== "" && hasVisibleReportText(draft.content);
 
   async function handleSave() {
     if (!valid || selection.kind === "none") return;
@@ -64,7 +66,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
       const payload: TemplateInput = {
         title: draft.title.trim(),
         modality: draft.modality,
-        content: draft.content.trim(),
+        content: sanitizeReportHtml(draft.content),
       };
       if (selection.kind === "new") {
         const created = await createTemplate(payload);
@@ -226,16 +228,17 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
               </div>
             </div>
 
-            <label className="flex min-h-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <span className="mb-1 block text-xs font-medium text-slate-400">Content</span>
-              <textarea
-                className={`${fieldCls} min-h-0 flex-1 resize-none text-[13px] leading-relaxed`}
+              <ReportEditor
+                id="template-content-editor"
                 value={draft.content}
-                onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-                disabled={busy}
-                placeholder={"TECHNIQUE:\n…\n\nFINDINGS:\n…\n\nIMPRESSION:\n…"}
+                onChange={(content) => setDraft((prev) => ({ ...prev, content }))}
+                readOnly={busy}
+                minHeightClass="min-h-[12rem]"
+                placeholder="TECHNIQUE / FINDINGS / IMPRESSION"
               />
-            </label>
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               {selection.kind === "existing" ? (

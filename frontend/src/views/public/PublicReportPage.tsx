@@ -144,31 +144,31 @@ export function PublicReportPage() {
       </dl>
 
       {history && (
-        <section>
+        <section className="min-w-0">
           <h2 className="mb-1.5 text-xs font-semibold tracking-wide text-slate-500 uppercase">Clinical history</h2>
-          <p className="rounded-md border border-slate-200 px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap text-slate-800">
+          <p className="rounded-md border border-slate-200 px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-800">
             {history}
           </p>
         </section>
       )}
 
-      <section>
+      <section className="min-w-0">
         <h2 className="mb-1.5 text-xs font-semibold tracking-wide text-slate-500 uppercase">Report</h2>
         <ReportBody text={r.reportText} className="text-[15px] leading-relaxed" />
       </section>
 
       {r.addendums.length > 0 && (
-        <section>
+        <section className="min-w-0">
           <h2 className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">
             Addenda ({r.addendums.length})
           </h2>
           <ol className="space-y-3">
             {r.addendums.map((a, i) => (
-              <li key={`${a.createdAt}-${i}`} className="break-inside-avoid border-l-2 border-sky-600 pl-3">
+              <li key={`${a.createdAt}-${i}`} className="min-w-0 break-inside-avoid border-l-2 border-sky-600 pl-3">
                 <p className="text-xs font-semibold text-slate-600">
                   Addendum {i + 1} · <span className="num">{dateTime(a.createdAt)}</span> · {splitDoctorName(a.doctorName).name}
                 </p>
-                <p className="mt-0.5 text-[15px] leading-relaxed whitespace-pre-wrap">{a.text}</p>
+                <p className="mt-0.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{a.text}</p>
               </li>
             ))}
           </ol>

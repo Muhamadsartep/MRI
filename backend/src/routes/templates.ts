@@ -4,12 +4,21 @@ import { prisma } from "../db.js";
 import { modalitySchema } from "../domain.js";
 import { HttpError } from "../errors.js";
 import { requireId } from "../services/ids.js";
+import { sanitizeReportContent, visibleReportText } from "../services/reportSanitizer.js";
 
 const templateBodySchema = z.object({
   title: z.string().trim().min(1, "title is required").max(200),
   modality: modalitySchema,
   content: z.string().trim().min(1, "content is required").max(50_000),
 });
+
+function sanitizeTemplateContent(content: string): string {
+  const cleaned = sanitizeReportContent(content);
+  if (visibleReportText(cleaned) === "") {
+    throw new HttpError(400, "content is required");
+  }
+  return cleaned;
+}
 
 const templatePatchSchema = templateBodySchema.partial().refine((v) => Object.keys(v).length > 0, "Nothing to update");
 
@@ -36,21 +45,27 @@ templatesRouter.get("/", async (_req, res) => {
 });
 
 templatesRouter.post("/", async (req, res) => {
-  const data = templateBodySchema.parse(req.body);
+  const parsed = templateBodySchema.parse(req.body);
+  const data = { ...parsed, content: sanitizeTemplateContent(parsed.content) };
   const created = await prisma.reportTemplate.create({ data });
   res.status(201).json(created);
 });
 
 /** Full replacement (kept for existing clients); `PATCH` below accepts a partial body. */
 templatesRouter.put("/:id", async (req, res) => {
-  const data = templateBodySchema.parse(req.body);
+  const parsed = templateBodySchema.parse(req.body);
+  const data = { ...parsed, content: sanitizeTemplateContent(parsed.content) };
   const id = templateId(req);
   await assertExists(id);
   res.json(await prisma.reportTemplate.update({ where: { id }, data }));
 });
 
 templatesRouter.patch("/:id", async (req, res) => {
-  const data = templatePatchSchema.parse(req.body);
+  const parsed = templatePatchSchema.parse(req.body);
+  const data = {
+    ...parsed,
+    ...(parsed.content !== undefined ? { content: sanitizeTemplateContent(parsed.content) } : {}),
+  };
   const id = templateId(req);
   await assertExists(id);
   res.json(await prisma.reportTemplate.update({ where: { id }, data }));

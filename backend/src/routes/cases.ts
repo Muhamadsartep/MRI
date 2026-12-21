@@ -24,6 +24,7 @@ import { examPrice } from "../services/exams.js";
 import { requireId } from "../services/ids.js";
 import { lockAttachmentCase, removeAttachmentFile } from "../services/caseAttachments.js";
 import { deleteStudyFromOrthanc, openStudyArchive, uploadZipToOrthanc } from "../services/orthanc.js";
+import { sanitizeReportContent, visibleReportText } from "../services/reportSanitizer.js";
 import { ensureUploadDir, removeTempFile, uploadDir } from "../services/tempFiles.js";
 
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB
@@ -234,8 +235,25 @@ casesRouter.post("/upload", requireRole("STAFF", "ADMIN"), upload.single("file")
     const providedStaffData = Object.fromEntries(Object.entries(staffData).filter(([, v]) => v !== null));
     let saved;
     let created: boolean;
+    let existingCase: {
+      id: string;
+      patientName: string;
+      accessionNumber: string;
+      status: string;
+      createdAt: string;
+    } | null = null;
+
+    const toExistingSummary = (c: { id: string; patientName: string; patientCode: string | null; status: string; createdAt: Date }) => ({
+      id: c.id,
+      patientName: c.patientName,
+      accessionNumber: c.patientCode?.trim() || c.id.slice(-8).toUpperCase(),
+      status: c.status,
+      createdAt: c.createdAt.toISOString(),
+    });
+
     if (existing) {
       created = false;
+      existingCase = toExistingSummary(existing);
       saved = await prisma.case.update({
         where: { id: existing.id },
         data: existing.status === "PENDING" ? { ...studyData, ...providedStaffData } : studyData,
@@ -256,9 +274,11 @@ casesRouter.post("/upload", requireRole("STAFF", "ADMIN"), upload.single("file")
         if (!isUniqueViolation(err)) throw err;
         // Raced with an auto-push of the very same study: merge into the row that won.
         created = false;
+        const winner = await prisma.case.findUnique({ where: { studyInstanceUid: study.studyInstanceUid } });
+        if (winner) existingCase = toExistingSummary(winner);
         saved = await prisma.case.update({
           where: { studyInstanceUid: study.studyInstanceUid },
-          data: { ...studyData, ...providedStaffData },
+          data: winner && winner.status !== "PENDING" ? studyData : { ...studyData, ...providedStaffData },
         });
       }
     }
@@ -269,7 +289,7 @@ casesRouter.post("/upload", requireRole("STAFF", "ADMIN"), upload.single("file")
       targetId: saved.id,
       details: {
         source: "ZIP_UPLOAD",
-        ...(created ? {} : { reason: "Study already existed; merged into the existing case" }),
+        ...(created ? {} : { reason: "Study already existed; merged into the existing case", existingPatientName: existingCase?.patientName ?? saved.patientName }),
         patientName: saved.patientName,
         modality: saved.modality,
         bodyPart: saved.bodyPart,
@@ -282,7 +302,12 @@ casesRouter.post("/upload", requireRole("STAFF", "ADMIN"), upload.single("file")
       },
     });
 
-    res.status(created ? 201 : 200).json({ ...withOhifUrl(saved), deduplicated: !created });
+    res.status(created ? 201 : 200).json({
+      ...withOhifUrl(saved),
+      deduplicated: !created,
+      merged: !created,
+      ...(existingCase ? { existingCase } : {}),
+    });
   } finally {
     // Always runs (validation error, Orthanc failure, client disconnect) and never throws over the real outcome.
     await removeTempFile(file.path);
@@ -530,6 +555,10 @@ casesRouter.get("/:id/download", requireRole("DOCTOR", "ADMIN"), async (req, res
 // Signing a report locks it in the same step: from then on only addendums can be added.
 const signReport: RequestHandler = async (req, res) => {
   const body = reportBodySchema.parse(req.body);
+  const reportText = sanitizeReportContent(body.reportText);
+  if (visibleReportText(reportText) === "") {
+    throw new HttpError(400, "reportText is required");
+  }
   const existing = await getCaseOr404(caseId(req));
   assertDoctorAccess(req, existing);
   if (existing.lockedAt || existing.status !== "PENDING") throw new HttpError(403, LOCKED_MESSAGE);
@@ -539,7 +568,7 @@ const signReport: RequestHandler = async (req, res) => {
   const { count } = await prisma.case.updateMany({
     where: { id: existing.id, lockedAt: null },
     data: {
-      reportText: body.reportText,
+      reportText,
       doctorName: body.doctorName,
       status: "REPORTED",
       reportedAt: now,

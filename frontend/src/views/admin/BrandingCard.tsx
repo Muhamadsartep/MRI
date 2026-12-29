@@ -55,7 +55,7 @@ export function BrandingCard() {
             resetBranding();
             setLogoError(null);
           }}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
         >
           <RotateCcw size={13} />
           Reset
@@ -97,14 +97,13 @@ export function BrandingCard() {
                 <button
                   type="button"
                   onClick={() => updateBranding({ logoDataUrl: null })}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                 >
                   <Trash2 size={14} />
                   Remove
                 </button>
               )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">PNG, JPG or SVG.</p>
             <input
               ref={fileRef}
               type="file"

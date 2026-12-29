@@ -1,7 +1,7 @@
 import { Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { PaymentBadge, SourceBadge } from "../../components/Badges";
-import { ButtonSpinner, Skeleton, TableSkeleton } from "../../components/Loading";
+import { Skeleton, TableSkeleton } from "../../components/Loading";
 import { Field, formatIqd, inputCls } from "../../components/PricingFields";
 import { downloadCsv } from "../../lib/csv";
 import { clinicDay } from "../../lib/dateFilter";
@@ -20,10 +20,10 @@ const PAYMENT_OPTIONS: PaymentStatus[] = ["PAID", "PARTIAL", "UNPAID"];
 /** Case rows rendered on screen; the CSV always has every row. */
 const ROW_LIMIT = 300;
 
-const th = "bg-slate-100 dark:bg-slate-900 px-3 py-1.5 text-left text-[11px] font-semibold tracking-wide whitespace-nowrap text-slate-500 uppercase dark:text-slate-400";
-const thR = `${th} text-right`;
+const th = "bg-slate-50/80 dark:bg-slate-800/50 px-3 py-1.5 text-start text-[11px] font-semibold tracking-wide whitespace-nowrap text-slate-500 uppercase dark:text-slate-400";
+const thR = `${th} text-end`;
 const td = "px-3 py-1.5 whitespace-nowrap";
-const tdR = `${td} text-right num`;
+const tdR = `${td} text-end num`;
 const card = "rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900";
 const kpiGrid = "grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6";
 
@@ -197,7 +197,7 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
           {admin
             ? "Revenue, referring-doctor referrals and unpaid cases for any period."
             : "Cases registered during today's shift."}
-          {rangeLabel && <span className="ml-1 font-medium text-slate-700 dark:text-slate-300">{rangeLabel}</span>}
+          {rangeLabel && <span className="ms-1 font-medium text-slate-700 dark:text-slate-300">{rangeLabel}</span>}
         </p>
         <div className="flex items-center gap-2">
           <button
@@ -205,9 +205,10 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
             onClick={() => setTick((n) => n + 1)}
             disabled={refreshing}
             aria-label="Refresh"
-            className="inline-flex items-center justify-center rounded-md border border-slate-300 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            title="Refresh"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
-            {refreshing ? <ButtonSpinner /> : <RefreshCw size={16} />}
+            <RefreshCw size={16} aria-hidden="true" className={refreshing ? "animate-spin" : ""} />
           </button>
           <button
             type="button"
@@ -283,28 +284,29 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
                 setPaymentStatus("OUTSTANDING");
                 apply({ paymentStatus: "OUTSTANDING" });
               }}
-              className="rounded-md border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-500/10"
+              className="rounded-md bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-100 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20"
             >
               Balance due only
             </button>
-            <span className="mx-1 hidden h-5 w-px bg-slate-200 sm:inline-block dark:bg-slate-700" />
-            {(
-              [
-                ["Today", 0],
-                ["7 days", 6],
-                ["30 days", 29],
-                ["This month", "month"],
-              ] as const
-            ).map(([label, v]) => (
-              <button
-                key={label}
-                type="button"
-                onClick={() => preset(v)}
-                className="rounded-md px-2.5 py-1.5 text-sm text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                {label}
-              </button>
-            ))}
+            <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100/80 p-0.5 dark:bg-slate-800/80">
+              {(
+                [
+                  ["Today", 0],
+                  ["7 days", 6],
+                  ["30 days", 29],
+                  ["This month", "month"],
+                ] as const
+              ).map(([label, v]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => preset(v)}
+                  className="rounded-md px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </form>
       )}
@@ -352,7 +354,7 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
           <Section title="By modality">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 dark:bg-slate-800/50">
+                <thead>
                   <tr>
                     <th className={th}>Modality</th>
                     <th className={thR}>Cases</th>
@@ -404,7 +406,7 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
                       onChange={(e) => setCommissionPct(e.target.value)}
                       placeholder="0"
                       aria-label="Commission percent"
-                      className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-right text-sm dark:border-slate-700 dark:bg-slate-950"
+                      className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-end text-sm dark:border-slate-700 dark:bg-slate-950"
                     />
                     %
                   </label>
@@ -425,7 +427,7 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
           >
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 dark:bg-slate-800/50">
+                <thead>
                   <tr>
                     <th className={th}>Referring doctor</th>
                     <th className={thR}>Cases</th>
@@ -448,7 +450,7 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
                               setReferringDoctor(r.referringDoctor);
                               apply({ referringDoctor: r.referringDoctor });
                             }}
-                            className="text-left hover:text-sky-600 hover:underline dark:hover:text-sky-400"
+                            className="text-start hover:text-sky-600 hover:underline dark:hover:text-sky-400"
                           >
                             {r.referringDoctor}
                           </button>

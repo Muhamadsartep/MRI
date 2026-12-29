@@ -1,7 +1,6 @@
 import { RefreshCw, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ButtonSpinner } from "../../components/Loading";
 import { useCases } from "../../hooks/useCases";
 import { fetchAccounting } from "../../lib/api";
 import { ALL_DATES } from "../../lib/dateFilter";
@@ -32,22 +31,37 @@ function isTab(v: string | null): v is TabId {
   return TABS.some((t) => t.id === v);
 }
 
-function Overview({ health }: { health: ReturnType<typeof useSystemHealth> }) {
+function Overview({
+  health,
+  refreshRef,
+  onRefreshingChange,
+}: {
+  health: ReturnType<typeof useSystemHealth>;
+  refreshRef: MutableRefObject<(() => Promise<void>) | null>;
+  onRefreshingChange: (busy: boolean) => void;
+}) {
   // Overview totals cover every date; no case rows are needed for the badges.
   const { statusCounts, loading: casesLoading, refresh: refreshCases } = useCases({ pollMs: POLL_MS, dateFilter: ALL_DATES, countsOnly: true });
 
   const { data: accounting, initialLoading, error, load: refreshAccounting } = useAdminLoad(fetchAccounting);
   useAdminPolling(refreshAccounting, POLL_MS);
-  const [refreshing, setRefreshing] = useState(false);
 
-  async function refresh() {
-    setRefreshing(true);
+  const refresh = useCallback(async () => {
+    onRefreshingChange(true);
     try {
       await Promise.all([refreshCases(), refreshAccounting()]);
     } finally {
-      setRefreshing(false);
+      onRefreshingChange(false);
     }
-  }
+  }, [onRefreshingChange, refreshCases, refreshAccounting]);
+
+  useEffect(() => {
+    refreshRef.current = refresh;
+    return () => {
+      refreshRef.current = null;
+      onRefreshingChange(false);
+    };
+  }, [refresh, refreshRef, onRefreshingChange]);
 
   const pending = statusCounts.PENDING;
   const totalCases = statusCounts.PENDING + statusCounts.REPORTED + statusCounts.PRINTED;
@@ -56,18 +70,6 @@ function Overview({ health }: { health: ReturnType<typeof useSystemHealth> }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          disabled={refreshing}
-          aria-label="Refresh"
-          className="inline-flex shrink-0 items-center rounded-md border border-slate-300 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          {refreshing ? <ButtonSpinner /> : <RefreshCw size={15} />}
-        </button>
-      </div>
-
       <KpiCards
         totalCases={casesLoading ? null : totalCases}
         pendingCases={casesLoading ? null : pending}
@@ -94,6 +96,8 @@ export function AdminView() {
   const tab: TabId = isTab(requested) ? requested : "overview";
   const health = useSystemHealth();
   const defaultsActive = health.stats?.defaultCredentialsActive;
+  const overviewRefreshRef = useRef<(() => Promise<void>) | null>(null);
+  const [overviewRefreshing, setOverviewRefreshing] = useState(false);
 
   function selectTab(id: TabId) {
     setParams(id === "overview" ? {} : { tab: id }, { replace: true });
@@ -107,30 +111,46 @@ export function AdminView() {
           <p><strong>Default credentials detected.</strong> Rotate any seeded account passwords and the default database password before clinical use.</p>
         </div>
       )}
-      <div
-        role="tablist"
-        aria-label="Administration sections"
-        className="flex gap-5 overflow-x-auto border-b border-slate-200 dark:border-slate-800"
-      >
-        {TABS.map((t) => (
+      <div className="flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800">
+        <div
+          role="tablist"
+          aria-label="Administration sections"
+          className="flex gap-5 overflow-x-auto"
+        >
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => selectTab(t.id)}
+              className={`-mb-px shrink-0 border-b-2 px-0.5 pb-2 text-sm font-medium whitespace-nowrap ${
+                tab === t.id
+                  ? "border-sky-600 text-slate-900 dark:text-slate-100"
+                  : "border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {tab === "overview" && (
           <button
-            key={t.id}
             type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => selectTab(t.id)}
-            className={`-mb-px shrink-0 border-b-2 px-0.5 pb-2 text-sm font-medium whitespace-nowrap ${
-              tab === t.id
-                ? "border-sky-600 text-slate-900 dark:text-slate-100"
-                : "border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-            }`}
+            onClick={() => void overviewRefreshRef.current?.()}
+            disabled={overviewRefreshing}
+            aria-label="Refresh"
+            title="Refresh"
+            className="mb-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
-            {t.label}
+            <RefreshCw size={15} aria-hidden="true" className={overviewRefreshing ? "animate-spin" : ""} />
           </button>
-        ))}
+        )}
       </div>
 
-      {tab === "overview" && <Overview health={health} />}
+      {tab === "overview" && (
+        <Overview health={health} refreshRef={overviewRefreshRef} onRefreshingChange={setOverviewRefreshing} />
+      )}
       {tab === "accounting" && <AccountingSummaryView mode="admin" />}
       {tab === "exams" && <ExamCatalogPanel />}
       {tab === "users" && <UsersPanel />}

@@ -49,7 +49,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-sm">
       <dt className="shrink-0 text-slate-500 dark:text-slate-400">{label}</dt>
-      <dd className="min-w-0 text-right font-medium break-words num">{children}</dd>
+      <dd className="min-w-0 text-end font-medium break-words num">{children}</dd>
     </div>
   );
 }
@@ -58,7 +58,7 @@ function StatusBadge({ status }: { status: NasBackupStatus }) {
   const base = "inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap";
   if (!status.configured) {
     return (
-      <span className={`${base} rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-700 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300`}>
+      <span className={`${base} rounded-md bg-amber-50 px-2 py-0.5 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300`}>
         Target Not Configured
       </span>
     );
@@ -144,7 +144,7 @@ export function NasBackupCard() {
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-500 dark:text-slate-400">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
           <CloudUpload size={16} className="text-slate-400" />
           Backup &amp; Disaster Recovery
         </h2>
@@ -155,9 +155,10 @@ export function NasBackupCard() {
             onClick={() => void refreshAll()}
             disabled={refreshing || historyRefreshing}
             aria-label="Refresh backup status"
-            className="inline-flex items-center rounded-md border border-slate-300 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            title="Refresh backup status"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
-            {refreshing || historyRefreshing ? <ButtonSpinner /> : <RefreshCw size={14} />}
+            <RefreshCw size={14} aria-hidden="true" className={refreshing || historyRefreshing ? "animate-spin" : ""} />
           </button>
           <a
             href={backupArchiveDownloadUrl()}
@@ -235,13 +236,6 @@ export function NasBackupCard() {
         </div>
       )}
 
-      {status && !status.configured && (
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-          Scheduled target backups are off. Set <span className="num">NAS_BACKUP_DIR</span> (SMB/NFS) or{" "}
-          <span className="num">BACKUP_DIR</span> in <span className="num">backend/.env</span> and restart the server. You can still
-          download a verified on-demand DB + data archive above at any time.
-        </p>
-      )}
       {target?.error && (
         <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-300">{target.error}</p>
       )}
@@ -250,7 +244,7 @@ export function NasBackupCard() {
         <div role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
           <p className="font-semibold">Last backup failed</p>
           {failedSteps.length > 0 ? (
-            <ul className="mt-1 list-disc space-y-0.5 pl-4 break-words">
+            <ul className="mt-1 list-disc space-y-0.5 ps-4 break-words">
               {failedSteps.map((s) => (
                 <li key={s.name}>
                   <span className="font-medium">{s.name}:</span> {s.detail}
@@ -277,7 +271,7 @@ export function NasBackupCard() {
           </h3>
           <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
             <table className="min-w-full divide-y divide-slate-200 text-xs dark:divide-slate-800">
-              <thead className="bg-slate-50 text-left text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
+              <thead className="bg-slate-50 text-start text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
                 <tr>
                   <th className="px-2.5 py-1.5 font-medium">Created</th>
                   <th className="px-2.5 py-1.5 font-medium">Files</th>
@@ -285,7 +279,7 @@ export function NasBackupCard() {
                   <th className="px-2.5 py-1.5 font-medium">Orthanc</th>
                   <th className="px-2.5 py-1.5 font-medium">SHA-256 Digest</th>
                   <th className="px-2.5 py-1.5 font-medium">Trigger</th>
-                  <th className="px-2.5 py-1.5 text-right font-medium">Archive</th>
+                  <th className="px-2.5 py-1.5 text-end font-medium">Archive</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -305,7 +299,7 @@ export function NasBackupCard() {
                     <td className="px-2.5 py-1.5 whitespace-nowrap">
                       {snap.triggeredBy === "scheduler" ? "Scheduler" : snap.triggeredBy.replace(/^admin:/, "")}
                     </td>
-                    <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                    <td className="px-2.5 py-1.5 text-end whitespace-nowrap">
                       <a
                         href={snapshotDownloadUrl(snap.id)}
                         download
@@ -331,10 +325,18 @@ export function NasBackupCard() {
       )}
 
       <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-        Each atomic snapshot captures a PostgreSQL custom-format dump (<span className="num">pg_dump -Fc</span>),{" "}
-        <span className="num">backend/data</span> (attachments, signatures, branding), optional Orthanc sync, and a SHA-256{" "}
-        <span className="num">manifest.json</span>. Restore is CLI-only for safety:{" "}
-        <span className="num">scripts/restore-backup.sh</span> (Linux) or <span className="num">scripts/restore-backup.ps1</span> (Windows).
+        {status && !status.configured ? (
+          <>
+            Set <span className="num">NAS_BACKUP_DIR</span> or <span className="num">BACKUP_DIR</span> in{" "}
+            <span className="num">backend/.env</span> for scheduled snapshots. Restore is CLI-only:{" "}
+            <span className="num">scripts/restore-backup.sh</span> / <span className="num">.ps1</span>.
+          </>
+        ) : (
+          <>
+            Restore is CLI-only for safety: <span className="num">scripts/restore-backup.sh</span> (Linux) or{" "}
+            <span className="num">scripts/restore-backup.ps1</span> (Windows).
+          </>
+        )}
       </p>
     </section>
   );

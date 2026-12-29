@@ -7,7 +7,7 @@ import { ButtonSpinner } from "../../components/Loading";
 import { getErrorMessage } from "../../lib/api";
 
 const fieldCls =
-  "h-11 w-full rounded-xl border border-slate-200 bg-white pr-3.5 pl-10 text-sm text-slate-900 transition-colors outline-none placeholder:text-slate-400 focus:border-sky-600 focus:ring-2 focus:ring-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700/80 dark:bg-slate-950/80 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 dark:focus:ring-sky-500/20";
+  "h-11 w-full rounded-xl border border-slate-200 bg-white pe-3.5 ps-10 text-sm text-slate-900 transition-colors outline-none placeholder:text-slate-400 focus:border-sky-600 focus:ring-2 focus:ring-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700/80 dark:bg-slate-950/80 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 dark:focus:ring-sky-500/20";
 const labelCls = "mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300";
 
 export function LoginPage() {
@@ -73,7 +73,7 @@ export function LoginPage() {
               <User
                 size={16}
                 aria-hidden
-                className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+                className="pointer-events-none absolute top-1/2 start-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500"
               />
               <input
                 id="username"
@@ -101,7 +101,7 @@ export function LoginPage() {
               <Lock
                 size={16}
                 aria-hidden
-                className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+                className="pointer-events-none absolute top-1/2 start-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500"
               />
               <input
                 id="password"
@@ -113,7 +113,7 @@ export function LoginPage() {
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={submitting}
                 aria-invalid={error !== null}
-                className={`${fieldCls} pr-10`}
+                className={`${fieldCls} pe-10`}
               />
               <button
                 type="button"
@@ -121,7 +121,7 @@ export function LoginPage() {
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 aria-pressed={showPassword}
                 tabIndex={-1}
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 transition-colors hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200"
+                className="absolute top-1/2 end-2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 transition-colors hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200"
               >
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>

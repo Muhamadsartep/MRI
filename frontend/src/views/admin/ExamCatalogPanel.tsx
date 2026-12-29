@@ -8,7 +8,7 @@ import { createExam, deleteExam, getErrorMessage, listExams, updateExam, type Re
 import { MODALITIES, type ExamCatalogItem, type Modality } from "../../types/case";
 import { useAdminLoad } from "./useAdminLoad";
 
-const th = "bg-slate-100 dark:bg-slate-900 px-3 py-1.5 text-left text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400";
+const th = "bg-slate-50/80 dark:bg-slate-800/50 px-3 py-1.5 text-start text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400";
 
 interface Draft {
   id: string | null;
@@ -112,9 +112,9 @@ export function ExamCatalogPanel() {
               <tr>
                 <th className={th}>Exam</th>
                 <th className={th}>Modality</th>
-                <th className={`${th} text-right`}>Default price</th>
+                <th className={`${th} text-end`}>Default price</th>
                 <th className={th}>Active</th>
-                <th className={`${th} text-right`}>Actions</th>
+                <th className={`${th} text-end`}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -123,7 +123,7 @@ export function ExamCatalogPanel() {
                 <tr key={e.id} className={e.active ? undefined : "opacity-60"}>
                   <td className="px-3 py-1.5 font-medium">{e.name}</td>
                   <td className="px-3 py-1.5">{e.modality}</td>
-                  <td className="px-3 py-1.5 text-right num">{formatIqd(e.defaultPrice)}</td>
+                  <td className="px-3 py-1.5 text-end num">{formatIqd(e.defaultPrice)}</td>
                   <td className="px-3 py-1.5">
                     <button
                       type="button"
@@ -134,11 +134,11 @@ export function ExamCatalogPanel() {
                       className={`relative h-5 w-9 rounded-full transition-colors ${e.active ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}
                     >
                       <span
-                        className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${e.active ? "translate-x-4" : ""}`}
+                        className={`absolute top-0.5 start-0.5 h-4 w-4 rounded-full bg-white transition-transform ${e.active ? "translate-x-4 rtl:-translate-x-4" : ""}`}
                       />
                     </button>
                   </td>
-                  <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                  <td className="px-3 py-1.5 text-end whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => edit(e)}
@@ -152,14 +152,14 @@ export function ExamCatalogPanel() {
                         <button
                           type="button"
                           onClick={() => void handleDelete(e)}
-                          className="ml-1 rounded-md bg-red-600 px-2 py-1 text-xs font-semibold text-white hover:bg-red-500"
+                          className="ms-1 rounded-md bg-red-600 px-2 py-1 text-xs font-semibold text-white hover:bg-red-500"
                         >
                           Delete
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="ml-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="ms-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           Keep
                         </button>

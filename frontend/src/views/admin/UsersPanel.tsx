@@ -20,7 +20,7 @@ import { useAdminLoad } from "./useAdminLoad";
 
 const inputCls =
   "w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950";
-const th = "bg-slate-100 dark:bg-slate-900 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400";
+const th = "bg-slate-50/80 dark:bg-slate-800/50 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400";
 const primaryBtn =
   "inline-flex items-center justify-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50";
 const ghostBtn =
@@ -271,9 +271,9 @@ function EditUserModal({
 
         <Field label="Reset password" hint="Leave empty to keep the current password. The user is signed out everywhere.">
           <div className="relative">
-            <KeyRound size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400" />
+            <KeyRound size={14} className="pointer-events-none absolute top-1/2 start-3 -translate-y-1/2 text-slate-400" />
             <input
-              className={`${inputCls} pl-9`}
+              className={`${inputCls} ps-9`}
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -304,12 +304,7 @@ export function UsersPanel() {
   return (
     <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-        <div>
-          <h2 className="text-sm font-semibold">Users &amp; permissions</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Each account belongs to one role and only sees that role&rsquo;s portal.
-          </p>
-        </div>
+        <h2 className="text-sm font-semibold">Users &amp; permissions</h2>
         <button type="button" onClick={() => setCreating(true)} className={primaryBtn}>
           <UserPlus size={16} />
           Add user
@@ -329,11 +324,11 @@ export function UsersPanel() {
           <table className="w-full min-w-[640px] text-sm">
             <thead className="border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className={`${th} text-left`}>User</th>
-                <th className={`${th} text-left`}>Role</th>
-                <th className={`${th} text-left`}>Status</th>
-                <th className={`${th} text-left whitespace-nowrap`}>Created</th>
-                <th className={`${th} text-right`}>
+                <th className={`${th} text-start`}>User</th>
+                <th className={`${th} text-start`}>Role</th>
+                <th className={`${th} text-start`}>Status</th>
+                <th className={`${th} text-start whitespace-nowrap`}>Created</th>
+                <th className={`${th} text-end`}>
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
@@ -346,7 +341,7 @@ export function UsersPanel() {
                     <div className="font-medium">
                       {u.fullName}
                       {u.id === me?.id && (
-                        <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">(you)</span>
+                        <span className="ms-2 text-xs font-normal text-slate-500 dark:text-slate-400">(you)</span>
                       )}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">@{u.username}</div>
@@ -368,11 +363,11 @@ export function UsersPanel() {
                   <td className="px-3 py-1.5 whitespace-nowrap text-slate-500 dark:text-slate-400">
                     {formatDateTime(u.createdAt)}
                   </td>
-                  <td className="px-3 py-1.5 text-right">
+                  <td className="px-3 py-1.5 text-end">
                     <button
                       type="button"
                       onClick={() => setEditing(u)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                      className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                     >
                       <Pencil size={13} />
                       Edit

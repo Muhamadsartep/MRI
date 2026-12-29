@@ -8,7 +8,7 @@ interface AccountingTableProps {
   error: string | null;
 }
 
-const th = "bg-slate-100 dark:bg-slate-900 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400";
+const th = "bg-slate-50/80 dark:bg-slate-800/50 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400";
 
 export function AccountingTable({ rows, loading, error }: AccountingTableProps) {
   const totals = rows.reduce(
@@ -40,12 +40,12 @@ export function AccountingTable({ rows, loading, error }: AccountingTableProps) 
           <table className="w-full min-w-[560px] text-sm whitespace-nowrap">
             <thead className="border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className={`${th} text-left`}>Doctor</th>
-                <th className={`${th} text-right`}>MRI</th>
-                <th className={`${th} text-right`}>CT</th>
-                <th className={`${th} text-right`}>X-Ray</th>
-                <th className={`${th} text-right`}>Total reports</th>
-                <th className={`${th} text-right`}>Total amount</th>
+                <th className={`${th} text-start`}>Doctor</th>
+                <th className={`${th} text-end`}>MRI</th>
+                <th className={`${th} text-end`}>CT</th>
+                <th className={`${th} text-end`}>X-Ray</th>
+                <th className={`${th} text-end`}>Total reports</th>
+                <th className={`${th} text-end`}>Total amount</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 num dark:divide-slate-800">
@@ -53,22 +53,22 @@ export function AccountingTable({ rows, loading, error }: AccountingTableProps) 
               {rows.map((r) => (
                 <tr key={r.doctorName}>
                   <td className="px-3 py-1.5 font-medium">{r.doctorName}</td>
-                  <td className="px-3 py-1.5 text-right">{r.mriCount}</td>
-                  <td className="px-3 py-1.5 text-right">{r.ctCount}</td>
-                  <td className="px-3 py-1.5 text-right">{r.xrayCount}</td>
-                  <td className="px-3 py-1.5 text-right">{r.totalCases}</td>
-                  <td className="px-3 py-1.5 text-right font-semibold">{formatIQD(r.totalAmount)}</td>
+                  <td className="px-3 py-1.5 text-end">{r.mriCount}</td>
+                  <td className="px-3 py-1.5 text-end">{r.ctCount}</td>
+                  <td className="px-3 py-1.5 text-end">{r.xrayCount}</td>
+                  <td className="px-3 py-1.5 text-end">{r.totalCases}</td>
+                  <td className="px-3 py-1.5 text-end font-semibold">{formatIQD(r.totalAmount)}</td>
                 </tr>
               ))}
             </tbody>
-            {!loading && <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-semibold num dark:border-slate-700 dark:bg-slate-800/40">
+            {!loading && <tfoot className="border-t border-slate-200 bg-slate-50 font-semibold num dark:border-slate-700 dark:bg-slate-800/40">
               <tr>
                 <td className="px-3 py-1.5">Total</td>
-                <td className="px-3 py-1.5 text-right">{totals.mri}</td>
-                <td className="px-3 py-1.5 text-right">{totals.ct}</td>
-                <td className="px-3 py-1.5 text-right">{totals.xray}</td>
-                <td className="px-3 py-1.5 text-right">{totals.cases}</td>
-                <td className="px-3 py-1.5 text-right">{formatIQD(totals.amount)}</td>
+                <td className="px-3 py-1.5 text-end">{totals.mri}</td>
+                <td className="px-3 py-1.5 text-end">{totals.ct}</td>
+                <td className="px-3 py-1.5 text-end">{totals.xray}</td>
+                <td className="px-3 py-1.5 text-end">{totals.cases}</td>
+                <td className="px-3 py-1.5 text-end">{formatIQD(totals.amount)}</td>
               </tr>
             </tfoot>}
           </table>

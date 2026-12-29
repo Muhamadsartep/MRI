@@ -73,8 +73,7 @@ export function SettingsCard() {
             Show Shift Summary to Reception / Staff
           </label>
           <p id="shift-summary-setting-help" className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Turning this off hides the Shift Summary button and blocks its API for Reception / Staff.
-            Administrators keep access.
+            Controls Reception / Staff access to the Shift Summary view.
           </p>
         </div>
         <button
@@ -89,7 +88,7 @@ export function SettingsCard() {
             enabled ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"
           }`}
         >
-          <span className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${enabled ? "translate-x-4" : ""}`} />
+          <span className={`absolute top-0.5 start-0.5 h-4 w-4 rounded-full bg-white transition-transform ${enabled ? "translate-x-4 rtl:-translate-x-4" : ""}`} />
         </button>
       </div>
       {saving && <p role="status" className="mt-2 text-xs text-slate-500 dark:text-slate-400">Saving…</p>}

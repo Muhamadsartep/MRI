@@ -125,7 +125,7 @@ export function PublicReportPage() {
   const body = (
     <div className="space-y-5 p-4 sm:p-6 print:px-[16mm] print:py-[4mm]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-sm font-semibold text-emerald-700">
+        <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1 text-sm font-semibold text-emerald-700">
           <BadgeCheck size={16} />
           Finalized report
         </span>
@@ -146,7 +146,7 @@ export function PublicReportPage() {
       {history && (
         <section className="min-w-0">
           <h2 className="mb-1.5 text-xs font-semibold tracking-wide text-slate-500 uppercase">Clinical history</h2>
-          <p className="rounded-md border border-slate-200 px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-800">
+          <p className="rounded-md bg-slate-50 px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-800">
             {history}
           </p>
         </section>
@@ -164,7 +164,7 @@ export function PublicReportPage() {
           </h2>
           <ol className="space-y-3">
             {r.addendums.map((a, i) => (
-              <li key={`${a.createdAt}-${i}`} className="min-w-0 break-inside-avoid border-l-2 border-sky-600 pl-3">
+              <li key={`${a.createdAt}-${i}`} className="min-w-0 break-inside-avoid border-s-2 border-sky-600 ps-3">
                 <p className="text-xs font-semibold text-slate-600">
                   Addendum {i + 1} · <span className="num">{dateTime(a.createdAt)}</span> · {splitDoctorName(a.doctorName).name}
                 </p>
@@ -181,7 +181,7 @@ export function PublicReportPage() {
             <img
               src={signatureUrl}
               alt={`Signature of ${signerParts.name}`}
-              className="mb-1 max-h-24 max-w-[240px] object-contain object-left"
+              className="mb-1 max-h-24 max-w-[240px] object-contain object-left rtl:object-right"
             />
           )}
           <p className="text-sm font-semibold">{signerParts.name}</p>
@@ -191,7 +191,7 @@ export function PublicReportPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <div className="rounded-sm border border-slate-300 bg-white p-1.5">
+          <div className="rounded-sm bg-white p-1.5">
             <QRCodeSVG value={verifyUrl} size={88} level="Q" marginSize={0} fgColor="#0f172a" bgColor="#ffffff" />
           </div>
           <p className="max-w-[110px] text-[10.5px] leading-snug text-slate-500">

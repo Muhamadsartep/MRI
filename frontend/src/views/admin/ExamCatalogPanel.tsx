@@ -30,13 +30,34 @@ export function ExamCatalogPanel() {
   const { data: exams, initialLoading, refreshing, error, load: refresh } = useAdminLoad(loadExams);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const price = draft ? Number(draft.defaultPrice) : NaN;
-  const valid = draft !== null && draft.name.trim() !== "" && draft.defaultPrice.trim() !== "" && price >= 0;
+  const priceInvalid =
+    draft !== null &&
+    draft.defaultPrice.trim() !== "" &&
+    (!Number.isInteger(price) || price < 0 || price > 1_000_000_000);
+  const valid =
+    draft !== null &&
+    draft.name.trim() !== "" &&
+    draft.defaultPrice.trim() !== "" &&
+    Number.isInteger(price) &&
+    price >= 0 &&
+    price <= 1_000_000_000;
+
+  function setRowBusy(id: string, on: boolean) {
+    setBusyIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
 
   function edit(e: ExamCatalogItem) {
+    if (busyIds.has(e.id)) return;
     setFormError(null);
     setDraft({ id: e.id, name: e.name, modality: e.modality, defaultPrice: String(e.defaultPrice), active: e.active });
   }
@@ -61,15 +82,21 @@ export function ExamCatalogPanel() {
   }
 
   async function toggleActive(e: ExamCatalogItem) {
+    if (busyIds.has(e.id)) return;
+    setRowBusy(e.id, true);
     try {
       await updateExam(e.id, { active: !e.active });
       await refresh();
     } catch (err) {
       toast.error(getErrorMessage(err));
+    } finally {
+      setRowBusy(e.id, false);
     }
   }
 
   async function handleDelete(e: ExamCatalogItem) {
+    if (busyIds.has(e.id)) return;
+    setRowBusy(e.id, true);
     try {
       await deleteExam(e.id);
       toast.success(`Exam deleted: ${e.name}`);
@@ -77,6 +104,8 @@ export function ExamCatalogPanel() {
       await refresh();
     } catch (err) {
       toast.error(getErrorMessage(err));
+    } finally {
+      setRowBusy(e.id, false);
     }
   }
 
@@ -119,7 +148,9 @@ export function ExamCatalogPanel() {
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {initialLoading && <TableSkeleton columns={5} label="Loading exam catalog…" />}
-              {exams?.map((e) => (
+              {exams?.map((e) => {
+                const rowBusy = busyIds.has(e.id);
+                return (
                 <tr key={e.id} className={e.active ? undefined : "opacity-60"}>
                   <td className="px-3 py-1.5 font-medium">{e.name}</td>
                   <td className="px-3 py-1.5">{e.modality}</td>
@@ -130,8 +161,9 @@ export function ExamCatalogPanel() {
                       role="switch"
                       aria-checked={e.active}
                       aria-label={`${e.name} active`}
+                      disabled={rowBusy}
                       onClick={() => void toggleActive(e)}
-                      className={`relative h-5 w-9 rounded-full transition-colors ${e.active ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}
+                      className={`relative h-5 w-9 rounded-full transition-colors disabled:opacity-50 ${e.active ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}
                     >
                       <span
                         className={`absolute top-0.5 start-0.5 h-4 w-4 rounded-full bg-white transition-transform ${e.active ? "translate-x-4 rtl:-translate-x-4" : ""}`}
@@ -141,9 +173,10 @@ export function ExamCatalogPanel() {
                   <td className="px-3 py-1.5 text-end whitespace-nowrap">
                     <button
                       type="button"
+                      disabled={rowBusy}
                       onClick={() => edit(e)}
                       aria-label={`Edit ${e.name}`}
-                      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
                     >
                       <Pencil size={15} />
                     </button>
@@ -151,15 +184,17 @@ export function ExamCatalogPanel() {
                       <>
                         <button
                           type="button"
+                          disabled={rowBusy}
                           onClick={() => void handleDelete(e)}
-                          className="ms-1 rounded-md bg-red-600 px-2 py-1 text-xs font-semibold text-white hover:bg-red-500"
+                          className="ms-1 rounded-md bg-red-600 px-2 py-1 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
                         >
                           Delete
                         </button>
                         <button
                           type="button"
+                          disabled={rowBusy}
                           onClick={() => setConfirmDeleteId(null)}
-                          className="ms-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="ms-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
                         >
                           Keep
                         </button>
@@ -167,16 +202,18 @@ export function ExamCatalogPanel() {
                     ) : (
                       <button
                         type="button"
+                        disabled={rowBusy}
                         onClick={() => setConfirmDeleteId(e.id)}
                         aria-label={`Delete ${e.name}`}
-                        className="rounded-md p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10"
+                        className="rounded-md p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-500/10"
                       >
                         <Trash2 size={15} />
                       </button>
                     )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
               {exams?.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-500">
@@ -192,14 +229,15 @@ export function ExamCatalogPanel() {
       {draft && (
         <Modal
           title={draft.id ? "Edit exam" : "Add exam"}
-          onClose={() => setDraft(null)}
+          onClose={() => { if (!busy) setDraft(null); }}
           widthClass="max-w-md"
           footer={
             <>
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => setDraft(null)}
-                className="rounded-md px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="rounded-md px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
@@ -241,15 +279,22 @@ export function ExamCatalogPanel() {
               </Field>
               <Field label="Default price (IQD) *">
                 <input
-                  className={inputCls}
+                  className={`${inputCls} ${priceInvalid ? "border-red-500" : ""}`}
                   type="number"
                   min={0}
+                  max={1_000_000_000}
                   step={250}
+                  inputMode="numeric"
                   value={draft.defaultPrice}
                   onChange={(e) => setDraft({ ...draft, defaultPrice: e.target.value })}
                 />
               </Field>
             </div>
+            {priceInvalid && (
+              <p role="alert" className="-mt-2 text-xs text-red-600 dark:text-red-400">
+                Default price must be a whole IQD amount (0 – 1,000,000,000).
+              </p>
+            )}
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"

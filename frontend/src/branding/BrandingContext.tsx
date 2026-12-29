@@ -1,4 +1,4 @@
-﻿import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, getErrorMessage } from "../lib/api";
 
 export type LetterheadMode = "default" | "image";
@@ -212,6 +212,15 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     [save],
   );
 
+  useEffect(() => {
+    if (saveState !== "saving") return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [saveState]);
+
   const updateBranding = useCallback((patch: Partial<Branding>) => apply({ ...latest.current, ...patch }), [apply]);
   // Reset restores the text/logo/mode defaults; uploaded letterhead images stay (remove them explicitly).
   const resetBranding = useCallback(
@@ -286,6 +295,7 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
 }
 
 const MAX_LOGO_PX = 512;
+const MAX_LOGO_CHARS = 1_900_000;
 
 /** Reads an image file and returns a (downscaled) base64 PNG data URL. */
 export function fileToLogoDataUrl(file: File): Promise<string> {
@@ -294,6 +304,13 @@ export function fileToLogoDataUrl(file: File): Promise<string> {
       reject(new Error("Please choose an image file (PNG, JPG, SVG…)."));
       return;
     }
+    const resolveChecked = (dataUrl: string) => {
+      if (dataUrl.length > MAX_LOGO_CHARS) {
+        reject(new Error("Logo image is too large (max ~1.4 MB). Choose a smaller image."));
+        return;
+      }
+      resolve(dataUrl);
+    };
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Could not read the image file."));
     reader.onload = () => {
@@ -307,7 +324,7 @@ export function fileToLogoDataUrl(file: File): Promise<string> {
       img.onload = () => {
         const { naturalWidth: w, naturalHeight: h } = img;
         if (w === 0 || h === 0) {
-          resolve(original); // e.g. SVG without intrinsic size: keep as-is
+          resolveChecked(original); // e.g. SVG without intrinsic size: keep as-is
           return;
         }
         const scale = Math.min(1, MAX_LOGO_PX / Math.max(w, h));
@@ -316,11 +333,11 @@ export function fileToLogoDataUrl(file: File): Promise<string> {
         canvas.height = Math.round(h * scale);
         const ctx = canvas.getContext("2d");
         if (!ctx) {
-          resolve(original);
+          resolveChecked(original);
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/png"));
+        resolveChecked(canvas.toDataURL("image/png"));
       };
       img.src = original;
     };

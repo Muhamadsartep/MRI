@@ -364,7 +364,13 @@ adminRouter.get("/nas-backup/snapshots/:id/download", async (req, res) => {
   await streamPackagedArchive(res, archive);
 });
 
+let onDemandArchiveBusy = false;
+
 adminRouter.get("/backup/archive", async (req, res) => {
+  if (onDemandArchiveBusy) {
+    throw new HttpError(409, "An on-demand backup archive is already being prepared. Please try again shortly.");
+  }
+  onDemandArchiveBusy = true;
   const actorLabel = `admin:${req.user?.fullName ?? "unknown"}`;
   let archive: PackagedArchive;
   try {
@@ -374,6 +380,8 @@ adminRouter.get("/backup/archive", async (req, res) => {
       throw new HttpError(500, err.message);
     }
     throw err;
+  } finally {
+    onDemandArchiveBusy = false;
   }
   await logAudit(req, {
     action: "BACKUP_DOWNLOADED",

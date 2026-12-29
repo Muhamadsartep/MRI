@@ -37,10 +37,11 @@ export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
  * PAID => everything, UNPAID => nothing, PARTIAL => the requested amount clamped to 0..finalPrice.
  */
 export function resolvePaidAmount(status: PaymentStatus, finalPrice: number, requested: number | null | undefined): number {
-  if (status === "PAID") return finalPrice;
+  const cappedFinal = Math.max(Math.round(finalPrice), 0);
+  if (status === "PAID") return cappedFinal;
   if (status === "UNPAID") return 0;
   const wanted = typeof requested === "number" && Number.isFinite(requested) ? requested : 0;
-  return Math.min(Math.max(Math.round(wanted), 0), finalPrice);
+  return Math.min(Math.max(Math.round(wanted), 0), cappedFinal);
 }
 
 export type CaseWithUrl = Case & { ohifUrl: string | null };

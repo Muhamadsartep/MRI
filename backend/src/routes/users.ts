@@ -108,66 +108,92 @@ usersRouter.post("/", async (req, res) => {
 usersRouter.patch("/:id", async (req, res) => {
   const actor = req.user;
   if (!actor) throw new HttpError(401, "Authentication required. Please sign in.");
+  const targetUserId = userId(req);
   const body = updateUserSchema.parse(req.body);
 
-  const existing = await prisma.user.findUnique({ where: { id: userId(req) } });
-  if (!existing) throw new HttpError(404, "User not found");
+  // Run rate limit & CPU-bound password hashing outside the serializable transaction.
+  if (body.password !== undefined) limitPasswordChanges(req);
+  const passwordHash = body.password !== undefined ? await bcrypt.hash(body.password, 10) : undefined;
 
-  const isSelf = existing.id === actor.id;
-  // An admin can't lock themselves out (or demote themselves), so there is always one working admin.
-  if (isSelf && body.active === false) throw new HttpError(409, "You cannot deactivate your own account.");
-  if (isSelf && body.role !== undefined && body.role !== existing.role) {
-    throw new HttpError(409, "You cannot change your own role.");
-  }
+  const { updated, tokenRotated, isSelf, changes } = await prisma.$transaction(
+    async (tx) => {
+      const existing = await tx.user.findUnique({ where: { id: targetUserId } });
+      if (!existing) throw new HttpError(404, "User not found");
 
-  const changes: Record<string, unknown> = {};
-  const data: {
-    fullName?: string;
-    role?: string;
-    active?: boolean;
-    medicalTitle?: string | null;
-    passwordHash?: string;
-    tokenVersion?: { increment: 1 };
-  } = {};
+      const self = existing.id === actor.id;
+      if (self && body.active === false) throw new HttpError(409, "You cannot deactivate your own account.");
+      if (self && body.role !== undefined && body.role !== existing.role) {
+        throw new HttpError(409, "You cannot change your own role.");
+      }
 
-  if (body.fullName !== undefined && body.fullName !== existing.fullName) {
-    data.fullName = body.fullName;
-    changes["fullName"] = { from: existing.fullName, to: body.fullName };
-  }
-  if (body.role !== undefined && body.role !== existing.role) {
-    data.role = body.role;
-    changes["role"] = { from: existing.role, to: body.role };
-  }
-  if (body.active !== undefined && body.active !== existing.active) {
-    data.active = body.active;
-    changes["active"] = { from: existing.active, to: body.active };
-  }
-  if (body.medicalTitle !== undefined && body.medicalTitle !== existing.medicalTitle) {
-    data.medicalTitle = body.medicalTitle;
-    changes["medicalTitle"] = { from: existing.medicalTitle, to: body.medicalTitle };
-  }
-  if (body.password !== undefined) {
-    limitPasswordChanges(req);
-    data.passwordHash = await bcrypt.hash(body.password, 10);
-    changes["passwordReset"] = true; // the password itself is never logged
-  }
+      const removingAdmin =
+        existing.role === "ADMIN" &&
+        existing.active &&
+        (body.active === false || (body.role !== undefined && body.role !== "ADMIN"));
+      if (removingAdmin) {
+        const remainingAdmins = await tx.user.count({
+          where: { role: "ADMIN", active: true, id: { not: existing.id } },
+        });
+        if (remainingAdmins === 0) {
+          throw new HttpError(409, "At least one active administrator must remain.");
+        }
+      }
+
+      const diff: Record<string, unknown> = {};
+      const data: {
+        fullName?: string;
+        role?: string;
+        active?: boolean;
+        medicalTitle?: string | null;
+        passwordHash?: string;
+        tokenVersion?: { increment: 1 };
+      } = {};
+
+      if (body.fullName !== undefined && body.fullName !== existing.fullName) {
+        data.fullName = body.fullName;
+        diff["fullName"] = { from: existing.fullName, to: body.fullName };
+      }
+      if (body.role !== undefined && body.role !== existing.role) {
+        data.role = body.role;
+        diff["role"] = { from: existing.role, to: body.role };
+      }
+      if (body.active !== undefined && body.active !== existing.active) {
+        data.active = body.active;
+        diff["active"] = { from: existing.active, to: body.active };
+      }
+      if (body.medicalTitle !== undefined && body.medicalTitle !== existing.medicalTitle) {
+        data.medicalTitle = body.medicalTitle;
+        diff["medicalTitle"] = { from: existing.medicalTitle, to: body.medicalTitle };
+      }
+      if (passwordHash !== undefined) {
+        data.passwordHash = passwordHash;
+        diff["passwordReset"] = true; // the password itself is never logged
+      }
+      if (Object.keys(diff).length === 0) {
+        return { updated: existing, tokenRotated: false, isSelf: self, changes: diff };
+      }
+
+      // Password, role and activation changes revoke the user's existing login cookies.
+      const rotate = data.passwordHash !== undefined || data.role !== undefined || data.active !== undefined;
+      if (rotate) data.tokenVersion = { increment: 1 };
+
+      const saved = await tx.user.update({ where: { id: existing.id }, data });
+      return { updated: saved, tokenRotated: rotate, isSelf: self, changes: diff };
+    },
+    { isolationLevel: "Serializable" },
+  );
+
   if (Object.keys(changes).length === 0) {
-    res.json(publicUser(existing));
+    res.json(publicUser(updated));
     return;
   }
 
-  // Password, role and activation changes revoke the user's existing login cookies.
-  if (data.passwordHash !== undefined || data.role !== undefined || data.active !== undefined) {
-    data.tokenVersion = { increment: 1 };
-  }
-
-  const updated = await prisma.user.update({ where: { id: existing.id }, data });
-  if (isSelf && data.tokenVersion) setAuthCookie(req, res, signToken(updated)); // keep the admin signed in
+  if (isSelf && tokenRotated) setAuthCookie(req, res, signToken(updated)); // keep the admin signed in
   await logAudit(req, {
     action: "USER_UPDATED",
     targetType: "User",
-    targetId: existing.id,
-    details: { username: existing.username, changes },
+    targetId: updated.id,
+    details: { username: updated.username, changes },
   });
   res.json(publicUser(updated));
 });

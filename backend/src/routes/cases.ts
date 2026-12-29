@@ -51,6 +51,8 @@ const emptyToUndefined = (v: unknown): unknown => (typeof v === "string" && v.tr
 
 const optionalText = (max: number) => z.preprocess(emptyToUndefined, z.string().trim().max(max).optional());
 
+const MAX_IQD = 1_000_000_000;
+
 const uploadFieldsSchema = z.object({
   patientName: z.string().trim().min(1, "patientName is required").max(200),
   patientAge: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(130).optional()),
@@ -61,14 +63,14 @@ const uploadFieldsSchema = z.object({
   clinicalNotes: optionalText(5000),
   referringDoctor: optionalText(200),
   /** Absolute discount in IQD. */
-  discount: z.preprocess(emptyToUndefined, z.coerce.number().min(0).optional()),
+  discount: z.preprocess(emptyToUndefined, z.coerce.number().finite().min(0).max(MAX_IQD).optional()),
   paymentStatus: z.preprocess(emptyToUndefined, paymentStatusSchema.default("PAID")),
   /** Amount collected so far; only used when paymentStatus is PARTIAL (clamped to 0..final price). */
-  paidAmount: z.preprocess(emptyToUndefined, z.coerce.number().min(0).optional()),
+  paidAmount: z.preprocess(emptyToUndefined, z.coerce.number().finite().min(0).max(MAX_IQD).optional()),
   /** Picks an ExamCatalog entry; its default price is used unless `price` overrides it. */
   examCatalogId: optionalText(60),
   /** Manual price override in IQD (otherwise the exam's / modality's default price). */
-  price: z.preprocess(emptyToUndefined, z.coerce.number().min(0).optional()),
+  price: z.preprocess(emptyToUndefined, z.coerce.number().finite().min(0).max(MAX_IQD).optional()),
   patientCode: optionalText(100),
   patientPhone: optionalText(50),
   /** Radiologist the study is assigned to; empty = unassigned pool. */
@@ -80,13 +82,13 @@ const updateCaseSchema = z
   .object({
     paymentStatus: paymentStatusSchema,
     /** Only meaningful for PARTIAL; PAID/UNPAID derive it from the final price. */
-    paidAmount: z.coerce.number().min(0),
-    discount: z.coerce.number().min(0),
+    paidAmount: z.coerce.number().finite().min(0).max(MAX_IQD),
+    discount: z.coerce.number().finite().min(0).max(MAX_IQD),
     referringDoctor: z.string().trim().max(200).nullable(),
     patientCode: z.string().trim().max(100).nullable(),
     patientPhone: z.string().trim().max(50).nullable(),
     examCatalogId: z.string().trim().min(1).nullable(),
-    price: z.coerce.number().min(0),
+    price: z.coerce.number().finite().min(0).max(MAX_IQD),
     /** `null` moves the case back to the unassigned pool. */
     assignedDoctorId: z.string().trim().min(1).nullable(),
   })
@@ -192,7 +194,7 @@ casesRouter.post("/upload", requireRole("STAFF", "ADMIN"), upload.single("file")
       }
     }
     const price = Math.round(fields.price ?? examPrice(exam, fields.modality));
-    const discount = fields.discount ?? 0;
+    const discount = Math.round(fields.discount ?? 0);
     if (discount > price) throw new HttpError(400, `Discount cannot exceed the exam price (${price}).`);
 
     const assignedDoctorId = await resolveAssignee(fields.assignedDoctorId);
@@ -381,7 +383,7 @@ casesRouter.patch("/:id", requireRole("STAFF", "ADMIN"), async (req, res) => {
     body.assignedDoctorId === undefined ? undefined : await resolveAssignee(body.assignedDoctorId);
 
   const price = Math.round(body.price ?? (exam ? examPrice(exam, modalitySchema.parse(existing.modality)) : existing.price));
-  const discount = body.discount ?? existing.discount;
+  const discount = Math.round(body.discount ?? existing.discount);
   if (discount > price) throw new HttpError(400, `Discount cannot exceed the exam price (${price}).`);
 
   // Payment status and collected amount always move together (see resolvePaidAmount). Switching to PARTIAL

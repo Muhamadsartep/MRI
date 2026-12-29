@@ -794,8 +794,8 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 |---|---|---|---|
 | **`GET /api/cases`** | STAFF, DOCTOR, ADMIN | `page` (1), `pageSize` (25, clamped 10–100), `datePreset=today\|yesterday\|7days\|all`, `from`/`to` (inclusive Baghdad calendar days `YYYY-MM-DD`, either may be omitted), `search`, `sortBy=receivedAt\|createdAt\|patientName\|priority\|reportStatus\|billingStatus`, `sortDir=asc\|desc`, `status` (one/comma list), `scope=mine\|all` (DOCTOR), optional `view=summary\|counts` | `{items,total,page,pageSize,totalPages,statusCounts}`. Default rows still include `attachmentCount`, addenda, viewer URL and signer. `summary` returns table, billing and receipt fields plus `attachmentCount`; `counts` returns empty `items`/`cases` with the same metadata. Legacy date parameters and `cases`/`limit` aliases are unchanged; legacy `limit` accepts the same inputs but responses are now capped at 100 rows. |
 | `GET /api/cases/:id` | STAFF, DOCTOR, ADMIN | — | Doctor isolation applies. Includes `attachmentCount`. For `DOCTOR` the billing/contact fields (`price`, `discount`, `finalPrice`, `paymentStatus`, `paidAmount`, `patientPhone`, `reportToken`) are omitted from this and every other doctor-facing case payload (§5.3). |
-| `POST /api/cases/upload` | STAFF, ADMIN | multipart: `file` (.zip ≤ 500 MB) + `patientName`*, `modality`*, `bodyPart`*, `patientAge`, `patientGender`, `urgency`, `clinicalNotes`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, `price`, `discount`, `paymentStatus`, `paidAmount`, **`assignedDoctorId`** | Upserts on `studyInstanceUid` (§6.2). 201/200 + `deduplicated`, `merged`, `existingCase?`. |
-| `PATCH /api/cases/:id` | STAFF, ADMIN | any of `paymentStatus`, `paidAmount`, `discount`, `price`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, **`assignedDoctorId`** (`null` = unassign) | Billing/identity/assignment corrections. `reportText` is rejected. |
+| `POST /api/cases/upload` | STAFF, ADMIN | multipart: `file` (.zip ≤ 500 MB) + `patientName`*, `modality`*, `bodyPart`*, `patientAge`, `patientGender`, `urgency`, `clinicalNotes`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, `price`, `discount`, `paymentStatus`, `paidAmount`, **`assignedDoctorId`** | Upserts on `studyInstanceUid` (§6.2). Whole IQD billing (`0..1_000_000_000`). 201/200 + `deduplicated`, `merged`, `existingCase?`. |
+| `PATCH /api/cases/:id` | STAFF, ADMIN | any of `paymentStatus`, `paidAmount`, `discount`, `price`, `referringDoctor`, `patientCode`, `patientPhone`, `examCatalogId`, **`assignedDoctorId`** (`null` = unassign) | Billing/identity/assignment corrections (whole IQD `0..1_000_000_000`). `reportText` is rejected. |
 | **`DELETE /api/cases/:id`** | STAFF, ADMIN | — | §6.8. Returns `{deleted, id, orthancDeleted}`. 403 for Staff on locked/non-PENDING cases. |
 | `PATCH` or `PUT /api/cases/:id/report` | DOCTOR, ADMIN | `{reportText, doctorName}` | Signs and locks (§6.3). 403 if already locked or assigned elsewhere. |
 | `POST /api/cases/:id/addendums` | DOCTOR, ADMIN | `{text}` (≤ 10 000) | 409 unless signed. |
@@ -812,7 +812,7 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 |---|---|---|---|
 | `GET /api/doctors` | STAFF, DOCTOR, ADMIN | — | Active users with role DOCTOR: `[{id, fullName}]`, sorted by name. |
 | `GET /api/exam-catalog` | any signed-in | `includeInactive=true` (honoured for ADMIN only) | |
-| `POST /api/exam-catalog` | ADMIN | `{name, modality, defaultPrice, active?}` | 409 on duplicate (name, modality). |
+| `POST /api/exam-catalog` | ADMIN | `{name, modality, defaultPrice, active?}` | `defaultPrice` is an IQD integer `0..1_000_000_000`; 409 on duplicate (name, modality). |
 | `PATCH /api/exam-catalog/:id` | ADMIN | partial of the above | |
 | `DELETE /api/exam-catalog/:id` | ADMIN | — | 204; cases are detached. |
 | `GET /api/report-templates` | DOCTOR, ADMIN | — | Report templates (`[{id, title, modality, content}]`, sorted by modality then title). STAFF ⇒ 403. |
@@ -832,14 +832,14 @@ Errors are `{ "error": string, "details"?: … }`; zod failures are `400 {error:
 | `GET /api/admin/system-stats` | ADMIN | Health and storage stats plus `defaultCredentialsActive: boolean \| null` (§6.10). |
 | `GET /api/admin/settings`, `PUT /api/admin/settings` | ADMIN | Private settings. Response and PUT body: `{showShiftSummaryToStaff: boolean}`. |
 | `GET /api/admin/backup` | ADMIN | §6.10 (streamed JSON download). |
-| `GET /api/admin/backup/archive` | ADMIN | Creates and streams an on-demand verified `.tar.gz` archive containing RIS `pg_dump -Fc`, `DATA_DIR`, `manifest.json`, and `SHA256SUMS`; sets `X-Backup-Sha256` and `X-Backup-Manifest-Sha256`; audited (`BACKUP_DOWNLOADED`). |
+| `GET /api/admin/backup/archive` | ADMIN | Creates and streams an on-demand verified `.tar.gz` archive containing RIS `pg_dump -Fc`, `DATA_DIR`, `manifest.json`, and `SHA256SUMS`; sets `X-Backup-Sha256` and `X-Backup-Manifest-Sha256`; audited (`BACKUP_DOWNLOADED`); `409` if an archive build is already in progress. |
 | `GET /api/admin/nas-backup/status` | ADMIN | `{configured, targetMode, targetDir, cron, scheduleActive, nextRunAt, retentionCount, retentionDays, orthancMode, mirrorDelete, running, runningSince, runningTriggeredBy, target, last}`; cached `target` = `{state, mounted, reachable, checkedAt, error}`; `last` = latest local `last-backup.json` state (incl. `snapshotId`, `digestSha256`, `totalBackupSizeBytes`, `orthancIncluded`) or `null`. `no-store`. |
 | `GET /api/admin/nas-backup/history` | ADMIN | `{configured, targetMode, targetDir, retentionCount, snapshots[], runs[], snapshotScanError}`: lists verified snapshots on target (`id`, `createdAt`, `triggeredBy`, `totalFiles`, `totalSizeBytes`, `dbSizeBytes`, `dataSizeBytes`, `digestSha256`, `orthancIncluded`, `orthancStorageSynced`) and recent run history from `backup-history.json`. `no-store`. |
 | `POST /api/admin/nas-backup/run` | ADMIN | No body. Starts a snapshot run **in the background** and answers `202` with the status object. `409` if already running, `400` if neither `NAS_BACKUP_DIR` nor `BACKUP_DIR` is configured. |
 | `GET /api/admin/nas-backup/snapshots/:id/download` | ADMIN | Validates `id` (`YYYY-MM-DD_HHmmss_mmm`), verifies `manifest.json` + SHA-256 checksums on target, packages and streams `ris-snapshot-<id>.tar.gz` (`BACKUP_DOWNLOADED`). |
 | `GET /api/users` | ADMIN | Users (no hashes). |
 | `POST /api/users` | ADMIN | `{username, fullName, role, password ≥ 8}`; 409 on duplicate username. |
-| `PATCH /api/users/:id` | ADMIN | any of `fullName`, `role`, `active`, `password`, `medicalTitle` (≤ 100, `""`/`null` clears); cannot deactivate or change the role of yourself; bumps `tokenVersion` on password/role/active changes. |
+| `PATCH /api/users/:id` | ADMIN | any of `fullName`, `role`, `active`, `password`, `medicalTitle` (≤ 100, `""`/`null` clears); cannot deactivate/demote yourself or the last active `ADMIN` (`409`); bumps `tokenVersion` on password/role/active changes. |
 | `GET /api/audit-logs` | ADMIN | `page` (1), `pageSize` (≤ 100, default 25), `action`, `user` (name contains, or exact id). Returns `{items, total, page, pageSize, actions}`, newest first with an ID tie-breaker. |
 
 ### 8.6 Branding, public, health, DICOM

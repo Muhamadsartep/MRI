@@ -1,5 +1,5 @@
 import { CloudUpload, Download, RefreshCw, ShieldCheck } from "lucide-react";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { StatusDot } from "../../components/Badges";
 import { BlockSkeleton, ButtonSpinner } from "../../components/Loading";
 import { useToast } from "../../components/Toast";
@@ -96,9 +96,20 @@ function StatusBadge({ status }: { status: NasBackupStatus }) {
 export function NasBackupCard() {
   const toast = useToast();
   const [starting, setStarting] = useState(false);
+  const [downloadingArchive, setDownloadingArchive] = useState(false);
+  const downloadCooldownRef = useRef<number | null>(null);
   const wasRunning = useRef(false);
 
-  const { data: history, refreshing: historyRefreshing, load: loadHistory } = useAdminLoad(fetchBackupHistory);
+  useEffect(() => () => {
+    if (downloadCooldownRef.current !== null) window.clearTimeout(downloadCooldownRef.current);
+  }, []);
+
+  const {
+    data: history,
+    error: historyError,
+    refreshing: historyRefreshing,
+    load: loadHistory,
+  } = useAdminLoad(fetchBackupHistory);
 
   const onStatusLoaded = useCallback((next: NasBackupStatus) => {
     if (wasRunning.current && !next.running) {
@@ -120,11 +131,18 @@ export function NasBackupCard() {
     await Promise.all([load(), loadHistory()]);
   }
 
+  const last = status?.last ?? null;
+  const failedSteps = last?.steps.filter((s) => !s.ok) ?? [];
+  const canRun = status?.configured === true && !running && !starting;
+  const snapshots = history?.snapshots ?? [];
+  const recentFailedRuns = (history?.runs ?? []).filter((r) => r.status === "FAILED").slice(0, 5);
+
   async function runNow() {
+    if (!canRun) return;
     setStarting(true);
     try {
       const next = await runNasBackupNow();
-      wasRunning.current = true;
+      wasRunning.current = Boolean(next.running);
       replaceData(next);
       toast.success("Backup started");
     } catch (err) {
@@ -134,12 +152,6 @@ export function NasBackupCard() {
       setStarting(false);
     }
   }
-
-  const last = status?.last ?? null;
-  const failedSteps = last?.steps.filter((s) => !s.ok) ?? [];
-  const canRun = status?.configured === true && !running && !starting;
-  const snapshots = history?.snapshots ?? [];
-  const recentFailedRuns = (history?.runs ?? []).filter((r) => r.status === "FAILED").slice(0, 5);
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -163,10 +175,25 @@ export function NasBackupCard() {
           <a
             href={backupArchiveDownloadUrl()}
             download
-            className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            aria-disabled={downloadingArchive}
+            onClick={(e) => {
+              if (downloadingArchive) {
+                e.preventDefault();
+                return;
+              }
+              setDownloadingArchive(true);
+              if (downloadCooldownRef.current !== null) window.clearTimeout(downloadCooldownRef.current);
+              downloadCooldownRef.current = window.setTimeout(() => {
+                downloadCooldownRef.current = null;
+                setDownloadingArchive(false);
+              }, 4000);
+            }}
+            className={`inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 ${
+              downloadingArchive ? "pointer-events-none opacity-60" : ""
+            }`}
           >
-            <Download size={15} />
-            Download DB + Data (.tar.gz)
+            {downloadingArchive ? <ButtonSpinner /> : <Download size={15} />}
+            {downloadingArchive ? "Preparing archive…" : "Download DB + Data (.tar.gz)"}
           </a>
           <button
             type="button"
@@ -257,6 +284,11 @@ export function NasBackupCard() {
         </div>
       )}
 
+      {historyError && (
+        <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">
+          Could not load backup history: {historyError}
+        </p>
+      )}
       {history?.snapshotScanError && (
         <p role="status" className="mt-3 text-xs text-amber-700 dark:text-amber-300">
           Could not list snapshots from target: {history.snapshotScanError}

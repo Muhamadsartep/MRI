@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { PaymentBadge, SourceBadge } from "../../components/Badges";
 import { Skeleton, TableSkeleton } from "../../components/Loading";
 import { Field, formatIqd, inputCls } from "../../components/PricingFields";
+import { useToast } from "../../components/Toast";
 import { downloadCsv } from "../../lib/csv";
 import { clinicDay } from "../../lib/dateFilter";
 import {
@@ -58,6 +59,7 @@ interface AccountingSummaryViewProps {
 }
 
 export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
+  const toast = useToast();
   const admin = mode === "admin";
   const [from, setFrom] = useState(() => daysAgo(29));
   const [to, setTo] = useState(() => clinicDay());
@@ -90,10 +92,13 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
     return () => controller.abort();
   }, [applied, tick]);
 
+  const dateOrderInvalid = Boolean(admin && from && to && from > to);
+
   const apply = useCallback(
     (next: Partial<{ from: string; to: string; referringDoctor: string; paymentStatus: PaymentFilter }> = {}) => {
       const f = next.from ?? from;
       const t = next.to ?? to;
+      if (f && t && f > t) return;
       const r = next.referringDoctor ?? referringDoctor;
       const p = next.paymentStatus ?? paymentStatus;
       setApplied({ from: f, to: t, modality, referringDoctor: r.trim(), paymentStatus: p });
@@ -111,20 +116,33 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
   }
 
   const pct = Number(commissionPct);
-  const commissionOn = admin && Number.isFinite(pct) && pct > 0 && pct <= 100;
+  const commissionInvalid = admin && commissionPct.trim() !== "" && (!Number.isFinite(pct) || pct <= 0 || pct > 100);
+  const commissionOn = admin && !commissionInvalid && commissionPct.trim() !== "";
   const commission = (collected: number) => Math.round((collected * pct) / 100);
 
   const rangeLabel = useMemo(() => {
     if (!data) return "";
+    if (!data.range.from && !data.range.to) return data.range.scope === "today" ? `Today · ${clinicDay()}` : "All dates";
     const first = data.range.from ? clinicDay(new Date(data.range.from)) : "…";
     if (data.range.scope === "today") return `Today · ${first}`;
     const last = data.range.to ? clinicDay(new Date(data.range.to)) : "…";
     return `${first} → ${last}`;
   }, [data]);
 
+  function csvRangeSlug(): string {
+    if (!data) return clinicDay();
+    if (data.range.scope === "today") return `today_${clinicDay()}`;
+    const first = data.range.from ? clinicDay(new Date(data.range.from)) : "start";
+    const last = data.range.to ? clinicDay(new Date(data.range.to)) : "end";
+    return `${first}_${last}${data.truncated ? "-truncated" : ""}`;
+  }
+
   function exportCases() {
-    if (!data) return;
-    downloadCsv(`accounting-${data.range.from ?? "today"}_${data.range.to ?? ""}.csv`, [
+    if (!data || error) return;
+    if (data.truncated) {
+      toast.warning("Exported the first 5,000 cases only. Narrow the date range for complete totals.");
+    }
+    downloadCsv(`accounting-${csvRangeSlug()}.csv`, [
       [
         "Date",
         "Patient",
@@ -161,8 +179,11 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
   }
 
   function exportReferrals() {
-    if (!data) return;
-    downloadCsv(`referrals-${data.range.from ?? "today"}_${data.range.to ?? ""}.csv`, [
+    if (!data || error) return;
+    if (data.truncated) {
+      toast.warning("Exported referrals for the first 5,000 cases only. Narrow the date range for complete totals.");
+    }
+    downloadCsv(`referrals-${csvRangeSlug()}.csv`, [
       [
         "Referring doctor",
         "Cases",
@@ -213,7 +234,7 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
           <button
             type="button"
             onClick={exportCases}
-            disabled={!data || data.cases.length === 0}
+            disabled={!data || data.cases.length === 0 || Boolean(error)}
             className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Download size={15} />
@@ -274,17 +295,19 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+              disabled={dateOrderInvalid}
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               Apply filters
             </button>
             <button
               type="button"
+              disabled={dateOrderInvalid}
               onClick={() => {
                 setPaymentStatus("OUTSTANDING");
                 apply({ paymentStatus: "OUTSTANDING" });
               }}
-              className="rounded-md bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-100 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20"
+              className="rounded-md bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20"
             >
               Balance due only
             </button>
@@ -308,11 +331,19 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
               ))}
             </div>
           </div>
+          {dateOrderInvalid && (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+              From date cannot be after To date.
+            </p>
+          )}
         </form>
       )}
 
       {error && (
-        <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>
+        <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">
+          {error}
+          {data ? " (Showing previous results below; CSV export disabled until resolved.)" : ""}
+        </p>
       )}
       {data?.truncated && (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
@@ -406,16 +437,24 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
                       onChange={(e) => setCommissionPct(e.target.value)}
                       placeholder="0"
                       aria-label="Commission percent"
-                      className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-end text-sm dark:border-slate-700 dark:bg-slate-950"
+                      aria-invalid={commissionInvalid}
+                      className={`w-16 rounded-md border bg-white px-2 py-1 text-end text-sm dark:bg-slate-950 ${
+                        commissionInvalid ? "border-red-500" : "border-slate-300 dark:border-slate-700"
+                      }`}
                     />
                     %
                   </label>
+                )}
+                {commissionInvalid && (
+                  <span role="alert" className="text-xs text-red-600 dark:text-red-400">
+                    0–100% only
+                  </span>
                 )}
                 {admin && (
                   <button
                     type="button"
                     onClick={exportReferrals}
-                    disabled={referrals.length === 0}
+                    disabled={referrals.length === 0 || Boolean(error)}
                     className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
                   >
                     <Download size={13} />
@@ -485,7 +524,7 @@ export function AccountingSummaryView({ mode }: AccountingSummaryViewProps) {
             )}
           </Section>
 
-          <Section title={`Cases (${data.cases.length.toLocaleString("en-US")})`}>
+          <Section title={`Cases (${data.cases.length.toLocaleString("en-US")}${data.truncated ? "+ truncated" : ""})`}>
             <div className="max-h-[28rem] overflow-auto">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800">

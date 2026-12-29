@@ -10,7 +10,7 @@ import { requireId } from "../services/ids.js";
 const createSchema = z.object({
   name: z.string().trim().min(1, "name is required").max(200),
   modality: modalitySchema,
-  defaultPrice: z.coerce.number().min(0).max(1_000_000_000),
+  defaultPrice: z.coerce.number().int("defaultPrice must be a whole IQD amount").min(0).max(1_000_000_000),
   active: z.boolean().default(true),
 });
 

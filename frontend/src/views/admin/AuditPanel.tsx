@@ -146,6 +146,12 @@ export function AuditPanel() {
   const from = (visiblePage - 1) * pageSize + 1;
   const to = from + (data?.items.length ?? 0) - 1;
 
+  useEffect(() => {
+    if (data && data.page > pages && !pending) {
+      setRequest((previous) => (previous.page === pages ? previous : { ...previous, page: pages, silent: true }));
+    }
+  }, [data, pages, pending]);
+
   return (
     <section className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
@@ -191,7 +197,11 @@ export function AuditPanel() {
         </div>
       </div>
 
-      {error && data && <p role="alert" className="px-4 py-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
+      {error && data && (
+        <p role="alert" className="px-4 py-2 text-sm text-red-600 dark:text-red-400">
+          {error} (showing previous results).
+        </p>
+      )}
       {error && !data ? (
         <p role="alert" className="px-4 py-10 text-center text-sm text-red-600 dark:text-red-400">{error}</p>
       ) : data && data.items.length === 0 ? (

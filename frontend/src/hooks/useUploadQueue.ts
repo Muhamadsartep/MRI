@@ -22,9 +22,14 @@ export interface UploadJob {
   createdAt: string;
 }
 
+export interface UploadCompletionMeta {
+  /** Number of queued attachments skipped because the study already existed and was merged. */
+  skippedAttachmentCount: number;
+}
+
 interface UseUploadQueueOptions {
   /** Called with the real saved Case, right before the temporary row is removed. */
-  onCompleted: (created: UploadedCase) => void;
+  onCompleted: (created: UploadedCase, meta: UploadCompletionMeta) => void;
   onFailed?: (job: UploadJob, message: string) => void;
   /** One callback per failed attachment after the case is saved; defaults to a summary toast. */
   onAttachmentFailed?: (job: UploadJob, file: File, message: string) => void;
@@ -49,6 +54,19 @@ export function useUploadQueue({ onCompleted, onFailed, onAttachmentFailed }: Us
   const [jobs, setJobs] = useState<UploadJob[]>([]);
   const started = useRef(new Set<string>());
   const controllers = useRef(new Map<string, AbortController>());
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    const activeControllers = controllers.current;
+    const activeStarted = started.current;
+    return () => {
+      mounted.current = false;
+      for (const controller of activeControllers.values()) controller.abort();
+      activeControllers.clear();
+      activeStarted.clear();
+    };
+  }, []);
 
   // Always call the latest callbacks without re-creating the runner.
   const callbacks = useRef({ onCompleted, onFailed, onAttachmentFailed, toast });
@@ -81,45 +99,52 @@ export function useUploadQueue({ onCompleted, onFailed, onAttachmentFailed }: Us
           return;
         }
 
-        // The case is already saved. No attachment error can transition this job into a retryable ZIP failure.
+        // The case is already saved. Do not upload attachments onto a deduplicated/merged study from another patient,
+        // and keep attachment errors separate from retryable ZIP failures.
+        const isDuplicate = Boolean(created.deduplicated || created.merged);
+        const skippedAttachmentCount = isDuplicate ? (attachmentFiles?.length ?? 0) : 0;
         const failures: string[] = [];
         let added = 0;
         try {
-          if (attachmentFiles?.length) patch(job.id, { state: "attaching" });
-          for (const file of attachmentFiles ?? []) {
-            try {
-              const items = await uploadAttachments(created.id, [file], { signal: controller.signal, silent: true });
-              added += items.length;
-            } catch (err) {
-              if (axios.isCancel(err)) break;
-              const message = getErrorMessage(err);
-              const report = callbacks.current.onAttachmentFailed;
-              if (report) {
-                try {
-                  report(job, file, message);
-                  continue;
-                } catch {
-                  // Keep sending the remaining files even if the caller's notification fails.
+          if (!isDuplicate && attachmentFiles?.length) {
+            patch(job.id, { state: "attaching" });
+            for (const file of attachmentFiles) {
+              if (controller.signal.aborted) break;
+              try {
+                const items = await uploadAttachments(created.id, [file], { signal: controller.signal, silent: true });
+                added += items.length;
+              } catch (err) {
+                if (axios.isCancel(err)) break;
+                const message = getErrorMessage(err);
+                const report = callbacks.current.onAttachmentFailed;
+                if (report) {
+                  try {
+                    report(job, file, message);
+                    continue;
+                  } catch {
+                    // Keep sending the remaining files even if the caller's notification fails.
+                  }
                 }
+                failures.push(`${file.name}: ${message}`);
               }
-              failures.push(`${file.name}: ${message}`);
             }
           }
         } finally {
-          // Add the real case first, then drop the temporary row, in the same render.
-          try {
-            callbacks.current.onCompleted(
-              created.attachmentCount === undefined
-                ? created
-                : { ...created, attachmentCount: created.attachmentCount + added },
-            );
-          } finally {
-            setJobs((prev) => prev.filter((j) => j.id !== job.id));
-            started.current.delete(job.id);
-            if (failures.length) {
-              callbacks.current.toast.error(
-                `${created.patientName}: study saved. Some files were not attached; add them in Study details. ${failures.join(" • ")}`,
-              );
+          if (mounted.current) {
+            // Add the real case first, then drop the temporary row, in the same render.
+            try {
+              const completed = added > 0
+                ? { ...created, attachmentCount: (created.attachmentCount ?? 0) + added }
+                : created;
+              callbacks.current.onCompleted(completed, { skippedAttachmentCount });
+            } finally {
+              setJobs((prev) => prev.filter((j) => j.id !== job.id));
+              started.current.delete(job.id);
+              if (failures.length) {
+                callbacks.current.toast.error(
+                  `${created.patientName}: study saved. Some files were not attached; add them in Study details. ${failures.join(" • ")}`,
+                );
+              }
             }
           }
         }
@@ -170,12 +195,14 @@ export function useUploadQueue({ onCompleted, onFailed, onAttachmentFailed }: Us
   }, []);
 
   const retry = useCallback((id: string) => {
-    if (!jobs.some((job) => job.id === id && job.state === "error")) return;
-    started.current.delete(id);
-    setJobs((prev) => prev.map((j) => (
-      j.id === id && j.state === "error" ? { ...j, state: "queued", progress: null, error: null } : j
-    )));
-  }, [jobs]);
+    setJobs((prev) => {
+      if (!prev.some((job) => job.id === id && job.state === "error")) return prev;
+      started.current.delete(id);
+      return prev.map((j) => (
+        j.id === id && j.state === "error" ? { ...j, state: "queued", progress: null, error: null } : j
+      ));
+    });
+  }, []);
 
   const dismiss = useCallback((id: string) => {
     controllers.current.get(id)?.abort();

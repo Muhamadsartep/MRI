@@ -1,7 +1,8 @@
-import { Radio, Save } from "lucide-react";
+import { Save } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useCurrentUser } from "../../auth/AuthContext";
 import { AssignedDoctorField } from "../../components/AssignedDoctorField";
+import { SourceBadge } from "../../components/Badges";
 import { CaseAttachments } from "../../components/CaseAttachments";
 import { ButtonSpinner } from "../../components/Loading";
 import { Modal } from "../../components/Modal";
@@ -25,6 +26,22 @@ interface CaseDetailsModalProps {
   onAttachmentsChanged?: (count: number) => void;
 }
 
+function caseSnapshotKey(c: CaseSummary): string {
+  return JSON.stringify([
+    c.status,
+    c.lockedAt,
+    c.patientCode ?? "",
+    c.patientPhone ?? "",
+    c.referringDoctor ?? "",
+    c.assignedDoctorId ?? "",
+    c.examCatalogId ?? "",
+    c.price,
+    c.discount,
+    c.paymentStatus,
+    c.paidAmount,
+  ]);
+}
+
 /** Staff corrections for a case: billing (exam, price, discount, payment) and patient identifiers. */
 export function CaseDetailsModal({ caseRecord: c, onClose, onSaved, onAttachmentsChanged }: CaseDetailsModalProps) {
   const toast = useToast();
@@ -42,8 +59,25 @@ export function CaseDetailsModal({ caseRecord: c, onClose, onSaved, onAttachment
   const [patientPhone, setPatientPhone] = useState(c.patientPhone ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [baselineKey, setBaselineKey] = useState(() => caseSnapshotKey(c));
 
+  const currentKey = caseSnapshotKey(c);
+  const updatedInBackground = !saving && currentKey !== baselineKey;
   const invalid = pricingInvalid(price, discount) || paidAmountInvalid(paymentStatus, paidAmount, price, discount);
+
+  function reloadFromCase() {
+    setExamId(c.examCatalogId ?? "");
+    setAssignedDoctorId(c.assignedDoctorId ?? "");
+    setPrice(String(c.price));
+    setDiscount(c.discount ? String(c.discount) : "");
+    setPaymentStatus(c.paymentStatus);
+    setPaidAmount(c.paymentStatus === "PARTIAL" ? String(c.paidAmount) : "");
+    setReferringDoctor(c.referringDoctor ?? "");
+    setPatientCode(c.patientCode ?? "");
+    setPatientPhone(c.patientPhone ?? "");
+    setError(null);
+    setBaselineKey(currentKey);
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -77,6 +111,7 @@ export function CaseDetailsModal({ caseRecord: c, onClose, onSaved, onAttachment
     setError(null);
     try {
       const updated = await updateCase(c.id, input);
+      setBaselineKey(caseSnapshotKey(updated));
       onSaved(updated);
       toast.success(`${updated.patientName}: saved`);
       onClose();
@@ -97,7 +132,7 @@ export function CaseDetailsModal({ caseRecord: c, onClose, onSaved, onAttachment
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             Cancel
           </button>
@@ -105,7 +140,7 @@ export function CaseDetailsModal({ caseRecord: c, onClose, onSaved, onAttachment
             type="submit"
             form="case-details-form"
             disabled={invalid || saving}
-            className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {saving ? <ButtonSpinner /> : <Save size={16} />}
             {saving ? "Saving…" : "Save changes"}
@@ -114,16 +149,27 @@ export function CaseDetailsModal({ caseRecord: c, onClose, onSaved, onAttachment
       }
     >
       <form id="case-details-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm dark:bg-slate-800/60">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-medium">
+        {updatedInBackground && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-100"
+          >
+            <span>This case was updated in the background — reload or save to overwrite.</span>
+            <button
+              type="button"
+              onClick={reloadFromCase}
+              className="font-semibold underline hover:text-amber-950 dark:hover:text-white"
+            >
+              Reload
+            </button>
+          </div>
+        )}
+        <div className="rounded-lg bg-slate-50 px-3 py-2.5 text-sm dark:bg-slate-800/60">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span className="font-medium text-slate-900 dark:text-slate-100">
               {c.modality} · {c.bodyPart}
             </span>
-            {c.source === "DICOM_PUSH" && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
-                <Radio size={12} /> Auto-pushed from scanner
-              </span>
-            )}
+            <SourceBadge source={c.source} />
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             {c.studyDescription ?? "No study description"}
@@ -138,7 +184,6 @@ export function CaseDetailsModal({ caseRecord: c, onClose, onSaved, onAttachment
               className={inputCls}
               value={patientCode}
               onChange={(e) => setPatientCode(e.target.value)}
-              placeholder="Links this patient's studies"
             />
           </Field>
           <Field label="Phone" className="sm:col-span-2">
@@ -181,13 +226,13 @@ export function CaseDetailsModal({ caseRecord: c, onClose, onSaved, onAttachment
         {error && (
           <p
             role="alert"
-            className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300"
+            className="rounded-lg border border-red-200/80 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
           >
             {error}
           </p>
         )}
       </form>
-      <div className="mt-4">
+      <div className="mt-4 min-w-0 border-t border-slate-200/80 pt-4 dark:border-slate-800">
         <CaseAttachments
           key={c.id}
           caseId={c.id}

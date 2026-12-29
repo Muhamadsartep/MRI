@@ -33,7 +33,7 @@ interface CasesTableProps {
 }
 
 const actionBtn =
-  "inline-flex items-center gap-1 rounded border border-slate-300 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800";
+  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100";
 
 function paymentTitle(c: CaseSummary): string {
   return `Paid ${formatIqd(c.paidAmount)} of ${formatIqd(c.finalPrice)}`;
@@ -101,7 +101,7 @@ export function CasesTable({
               <td className={tdCls} colSpan={2}>
                 <UploadProgress job={j} onRetry={onRetryUpload} onDismiss={onDismissUpload} />
               </td>
-              <td className={`${tdCls} text-right text-slate-400`}>—</td>
+              <td className={`${tdCls} text-end text-slate-400`}>—</td>
             </tr>
           ))}
 
@@ -125,7 +125,7 @@ export function CasesTable({
                 <td className={`${tdCls} whitespace-nowrap`}>
                   <span className="font-medium">{c.modality}</span>
                   <span className="text-slate-500 dark:text-slate-400"> · {c.bodyPart}</span>
-                  <span className="ml-1.5 align-middle">
+                  <span className="ms-1.5 align-middle">
                     <SourceBadge source={c.source} />
                   </span>
                   <AttachmentBadge count={c.attachmentCount} />
@@ -155,8 +155,8 @@ export function CasesTable({
                 <td className={`${tdCls} num whitespace-nowrap text-xs text-slate-600 dark:text-slate-400`}>
                   <ReceivedStamp iso={c.createdAt} />
                 </td>
-                <td className={`${tdCls} text-right`} onClick={stop}>
-                  <div className="flex items-center justify-end gap-1">
+                <td className={`${tdCls} text-end`} onClick={stop}>
+                  <div className="flex items-center justify-end gap-0.5">
                     <button type="button" onClick={() => onEdit(c)} className={actionBtn}>
                       <Pencil size={12} />
                       Details
@@ -165,12 +165,12 @@ export function CasesTable({
                       <Receipt size={12} />
                       Receipt
                     </button>
-                    {c.status === "PENDING" ? (
+                    {c.status === "PENDING" && c.lockedAt === null ? (
                       <button
                         type="button"
                         onClick={() => onDelete(c)}
                         title="Delete study"
-                        className="inline-flex items-center gap-1 rounded border border-red-300 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-400 dark:hover:bg-red-500/10"
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                       >
                         <Trash2 size={12} />
                         Delete

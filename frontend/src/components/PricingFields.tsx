@@ -9,10 +9,11 @@ export const inputCls =
 const iqd = new Intl.NumberFormat("en-US");
 export const formatIqd = (n: number) => `${iqd.format(Math.round(n))} IQD`;
 
-/** "" -> undefined; otherwise the number (NaN when not numeric). */
+/** "" -> undefined; otherwise the parsed whole IQD integer (NaN when non-numeric or fractional). */
 export function parseMoney(v: string): number | undefined {
   if (v.trim() === "") return undefined;
-  return Number(v);
+  const n = Number(v);
+  return Number.isInteger(n) ? n : Number.NaN;
 }
 
 export function Field({
@@ -54,12 +55,28 @@ export function PricingFields(p: PricingFieldsProps) {
   const options = p.exams.filter((e) => e.modality === p.modality);
   const price = parseMoney(p.price);
   const discount = parseMoney(p.discount) ?? 0;
-  const priceBad = price !== undefined && (!Number.isFinite(price) || price < 0);
-  const discountBad = !Number.isFinite(discount) || discount < 0 || (price !== undefined && discount > price);
+  const priceMissing = price === undefined;
+  const priceBad = price !== undefined && (!Number.isInteger(price) || price < 0);
+  const discountBad = !Number.isInteger(discount) || discount < 0 || (price !== undefined && !priceBad && discount > price);
   const finalPrice = price !== undefined && !priceBad && !discountBad ? price - discount : null;
   const paidNum = parseMoney(p.paidAmount) ?? 0;
   const paidBad = paidAmountInvalid(p.paymentStatus, p.paidAmount, p.price, p.discount);
   const balance = finalPrice !== null && !paidBad ? finalPrice - paidNum : null;
+
+  const pricingError = priceMissing
+    ? "Price is required."
+    : priceBad
+      ? "Price must be a whole IQD amount (0 or greater)."
+      : discountBad
+        ? (price !== undefined && !priceBad && discount > price
+            ? "Discount cannot exceed price."
+            : "Discount must be a whole IQD amount (0 or greater).")
+        : null;
+  const paidError = paidBad
+    ? (finalPrice !== null && Number.isInteger(paidNum) && paidNum >= 0 && paidNum > finalPrice
+        ? "Amount paid cannot exceed the final price."
+        : "Amount paid must be a whole IQD amount (0 or greater).")
+    : null;
 
   return (
     <>
@@ -82,10 +99,11 @@ export function PricingFields(p: PricingFieldsProps) {
       </Field>
       <Field label="Price (IQD)" className="sm:col-span-2">
         <input
-          className={`${inputCls} ${priceBad ? "border-red-500" : ""}`}
+          className={`${inputCls} ${priceMissing || priceBad ? "border-red-500" : ""}`}
           type="number"
           min={0}
           step={250}
+          inputMode="numeric"
           value={p.price}
           onChange={(e) => p.onPriceChange(e.target.value)}
         />
@@ -96,6 +114,7 @@ export function PricingFields(p: PricingFieldsProps) {
           type="number"
           min={0}
           step={250}
+          inputMode="numeric"
           value={p.discount}
           onChange={(e) => p.onDiscountChange(e.target.value)}
           placeholder="0"
@@ -107,6 +126,11 @@ export function PricingFields(p: PricingFieldsProps) {
           {finalPrice === null ? "—" : formatIqd(finalPrice)}
         </div>
       </div>
+      {pricingError && (
+        <p role="alert" className="-mt-2 text-xs text-red-600 sm:col-span-6 dark:text-red-400">
+          {pricingError}
+        </p>
+      )}
       <div className="sm:col-span-6">
         <span className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Payment</span>
         <div role="radiogroup" aria-label="Payment status" className="flex rounded-md bg-slate-100 p-1 dark:bg-slate-800">
@@ -162,26 +186,32 @@ export function PricingFields(p: PricingFieldsProps) {
               {balance === null ? "—" : formatIqd(balance)}
             </div>
           </div>
+          {paidError && (
+            <p role="alert" className="-mt-2 text-xs text-red-600 sm:col-span-6 dark:text-red-400">
+              {paidError}
+            </p>
+          )}
         </>
       )}
     </>
   );
 }
 
-/** True when a PARTIAL payment's paid amount is negative or more than the final price (other statuses never fail). */
+/** True when a PARTIAL payment's paid amount is negative, non-integer, or more than the final price. */
 export function paidAmountInvalid(status: PaymentStatus, paid: string, price: string, discount: string): boolean {
   if (status !== "PARTIAL") return false;
   const paidNum = parseMoney(paid) ?? 0;
-  if (!Number.isFinite(paidNum) || paidNum < 0) return true;
+  if (!Number.isInteger(paidNum) || paidNum < 0) return true;
   const priceNum = parseMoney(price);
-  if (priceNum === undefined || !Number.isFinite(priceNum)) return false; // pricing itself is flagged elsewhere
-  return paidNum > priceNum - (parseMoney(discount) ?? 0);
+  const discountNum = parseMoney(discount) ?? 0;
+  if (priceNum === undefined || !Number.isInteger(priceNum) || !Number.isInteger(discountNum)) return false; // pricing itself is flagged elsewhere
+  return paidNum > priceNum - discountNum;
 }
 
 /** True when the entered price/discount pair would be rejected by the server. */
 export function pricingInvalid(price: string, discount: string): boolean {
   const p = parseMoney(price);
   const d = parseMoney(discount) ?? 0;
-  if (p === undefined || !Number.isFinite(p) || p < 0) return true;
-  return !Number.isFinite(d) || d < 0 || d > p;
+  if (p === undefined || !Number.isInteger(p) || p < 0) return true;
+  return !Number.isInteger(d) || d < 0 || d > p;
 }

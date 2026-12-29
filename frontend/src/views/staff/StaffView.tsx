@@ -1,5 +1,5 @@
 import { AlertTriangle, CloudUpload, RefreshCw, Search, Wallet, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { Pager } from "../../components/Pager";
 import { useToast } from "../../components/Toast";
@@ -51,10 +51,12 @@ export function StaffView() {
   const [editing, setEditing] = useState<CaseSummary | null>(null);
   const [receipt, setReceipt] = useState<CaseSummary | null>(null);
   const [shiftOpen, setShiftOpen] = useState(false);
+  const deletingIds = useRef(new Set<string>());
   const [duplicateAlert, setDuplicateAlert] = useState<{
     patientName: string;
     accessionNumber: string;
     createdAt: string;
+    skippedAttachments: number;
   } | null>(null);
   const showShiftSummary = useShowShiftSummary();
   useEffect(() => {
@@ -63,15 +65,19 @@ export function StaffView() {
 
   // The queue lives here (not in the modal) so closing the modal never cancels an upload.
   const queue = useUploadQueue({
-    onCompleted: (created) => {
+    onCompleted: (created, meta) => {
       upsert(created);
       const isDuplicate = Boolean(created.deduplicated || created.merged);
       if (isDuplicate) {
         const existingName = created.existingCase?.patientName ?? created.patientName;
         const accessionNumber = created.existingCase?.accessionNumber ?? accessionOf(created);
         const createdAt = created.existingCase?.createdAt ?? created.createdAt;
-        const message = `Sorry, this study is already uploaded under: ${existingName}.`;
-        setDuplicateAlert({ patientName: existingName, accessionNumber, createdAt });
+        const skippedAttachments = meta.skippedAttachmentCount;
+        const attachmentNote = skippedAttachments > 0
+          ? ` Queued ${skippedAttachments === 1 ? "attachment was" : `${skippedAttachments} attachments were`} not uploaded.`
+          : "";
+        const message = `Sorry, this study is already uploaded under: ${existingName}.${attachmentNote}`;
+        setDuplicateAlert({ patientName: existingName, accessionNumber, createdAt, skippedAttachments });
         toast.warning(message, { sticky: true });
       } else {
         toast.success(`${created.patientName}: study stored`);
@@ -94,20 +100,24 @@ export function StaffView() {
   const doctorNames = useMemo(() => Object.fromEntries(doctors.map((d) => [d.id, d.fullName])), [doctors]);
 
   async function handleDelete(c: CaseSummary) {
-    const ok = await confirm({
-      title: "Delete study?",
-      message: `${c.patientName} · ${c.modality} ${c.bodyPart}. The record, images and attachments are removed. This cannot be undone.`,
-      confirmLabel: "Delete",
-      tone: "danger",
-    });
-    if (!ok) return;
+    if (deletingIds.current.has(c.id)) return;
+    deletingIds.current.add(c.id);
     try {
+      const ok = await confirm({
+        title: "Delete study?",
+        message: `${c.patientName} · ${c.modality} ${c.bodyPart}. The record, images and attachments are removed. This cannot be undone.`,
+        confirmLabel: "Delete",
+        tone: "danger",
+      });
+      if (!ok) return;
       await deleteCase(c.id);
       remove(c.id);
       toast.success(`${c.patientName}: deleted`);
       void refresh(true);
     } catch (err) {
       toast.error(getErrorMessage(err));
+    } finally {
+      deletingIds.current.delete(c.id);
     }
   }
 
@@ -149,7 +159,7 @@ export function StaffView() {
           <button
             type="button"
             onClick={() => setUploadOpen(true)}
-            className="ml-1 inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-sky-700"
+            className="ms-1 inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-sky-700"
           >
             <CloudUpload size={15} />
             New study
@@ -181,29 +191,31 @@ export function StaffView() {
       {duplicateAlert && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 shadow-xs dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-100"
+          className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-100"
         >
           <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="font-semibold">
               Sorry, this study is already uploaded under: {duplicateAlert.patientName}.
             </p>
-            <p className="text-xs text-amber-800 dark:text-amber-200/90">
-              Accession <span className="num font-medium">{duplicateAlert.accessionNumber}</span> · Registered{" "}
-              <span className="num">{formatDateTime(duplicateAlert.createdAt)}</span>.
+            {duplicateAlert.skippedAttachments > 0 && (
+              <p className="text-xs font-medium text-amber-900 dark:text-amber-200">
+                Queued attachments ({duplicateAlert.skippedAttachments}) were not uploaded to the existing study.
+              </p>
+            )}
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-amber-800 dark:text-amber-200/90">
+              <span>
+                Accession <span className="num font-medium">{duplicateAlert.accessionNumber}</span> · Registered{" "}
+                <span className="num">{formatDateTime(duplicateAlert.createdAt)}</span>
+              </span>
               {dateFilter.kind !== "all" && (
-                <>
-                  {" "}
-                  If you do not see it under the current date filter,{" "}
-                  <button
-                    type="button"
-                    onClick={() => setDateFilter(ALL_DATES)}
-                    className="font-semibold underline hover:text-amber-950 dark:hover:text-white"
-                  >
-                    show all dates
-                  </button>
-                  .
-                </>
+                <button
+                  type="button"
+                  onClick={() => setDateFilter(ALL_DATES)}
+                  className="font-semibold underline hover:text-amber-950 dark:hover:text-white"
+                >
+                  Show all dates
+                </button>
               )}
             </p>
           </div>
@@ -211,15 +223,15 @@ export function StaffView() {
             type="button"
             onClick={() => setDuplicateAlert(null)}
             aria-label="Dismiss duplicate study warning"
-            className="shrink-0 rounded-lg p-1 text-amber-700 hover:bg-amber-200/60 hover:text-amber-950 dark:text-amber-300 dark:hover:bg-amber-900/60 dark:hover:text-white"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-amber-700 transition-colors hover:bg-amber-200/60 hover:text-amber-950 dark:text-amber-300 dark:hover:bg-amber-900/60 dark:hover:text-white"
           >
-            <X size={16} aria-hidden="true" />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
       )}
 
       {error && cases.length > 0 && (
-        <p className="rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+        <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
           Refresh failed: {error}
         </p>
       )}
@@ -259,7 +271,6 @@ export function StaffView() {
             upsert(updated);
           }}
           onSaved={(updated) => {
-            setEditing(updated);
             upsert(updated);
             void refresh(true);
           }}

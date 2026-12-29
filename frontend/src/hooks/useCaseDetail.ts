@@ -31,8 +31,6 @@ export function useCaseDetail(id: string | null, pollMs?: number) {
   }, [id]);
 
   useEffect(() => {
-    // Drop old details on open, including when reopening the same case.
-    setDetail(undefined);
     if (!id) return;
     void reload();
     const timer = pollMs ? window.setInterval(() => { if (!active.current) void reload(true); }, pollMs) : undefined;
@@ -40,6 +38,8 @@ export function useCaseDetail(id: string | null, pollMs?: number) {
       active.current?.abort();
       active.current = null;
       if (timer !== undefined) window.clearInterval(timer);
+      // Drop old details on close/switch so reopening the same case reloads cleanly.
+      setDetail(undefined);
     };
   }, [id, pollMs, reload]);
 
@@ -53,9 +53,11 @@ export function useCaseDetail(id: string | null, pollMs?: number) {
     }));
   }, [id]);
 
+  const sameCase = detail?.id === id;
   return {
-    record: detail?.id === id ? detail.record : null,
-    error: detail?.id === id ? detail.error : null,
+    record: sameCase ? detail.record : null,
+    error: sameCase && !detail.record ? detail.error : null,
+    refreshError: sameCase && detail.record ? detail.error : null,
     reload, replace,
   };
 }

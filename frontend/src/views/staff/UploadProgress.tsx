@@ -39,14 +39,31 @@ interface UploadProgressProps {
   onDismiss: (id: string) => void;
 }
 
+const cancelBtnCls =
+  "rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200";
+
 /** Compact live progress for one queued / uploading / indexing / failed upload. */
 export function UploadProgress({ job, onRetry, onDismiss }: UploadProgressProps) {
   if (job.state === "queued") {
-    return <span className={`${label} text-slate-500 dark:text-slate-400`}>Queued</span>;
+    return (
+      <div className="flex items-center gap-2">
+        <span className={`${label} text-slate-500 dark:text-slate-400`}>Queued</span>
+        <button type="button" onClick={() => onDismiss(job.id)} aria-label="Cancel upload" title="Cancel upload" className={cancelBtnCls}>
+          <X size={13} />
+        </button>
+      </div>
+    );
   }
 
   if (job.state === "attaching") {
-    return <span role="status" className={`${label} text-sky-700 dark:text-sky-400`}>Study saved · attaching files</span>;
+    return (
+      <div className="flex items-center gap-2">
+        <span role="status" className={`${label} text-sky-700 dark:text-sky-400`}>Study saved · attaching files</span>
+        <button type="button" onClick={() => onDismiss(job.id)} aria-label="Cancel attaching files" title="Cancel attaching files" className={cancelBtnCls}>
+          <X size={13} />
+        </button>
+      </div>
+    );
   }
 
   if (job.state === "error") {
@@ -67,7 +84,7 @@ export function UploadProgress({ job, onRetry, onDismiss }: UploadProgressProps)
           type="button"
           onClick={() => onDismiss(job.id)}
           aria-label="Dismiss"
-          className="rounded p-0.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+          className={cancelBtnCls}
         >
           <X size={13} />
         </button>
@@ -77,10 +94,15 @@ export function UploadProgress({ job, onRetry, onDismiss }: UploadProgressProps)
 
   if (job.state === "indexing" || job.progress === null) {
     return (
-      <span role="status" aria-live="polite" className={`${label} text-slate-500 dark:text-slate-400`}>
-        <ButtonSpinner />
-        {job.state === "indexing" ? "Indexing…" : "Uploading…"}
-      </span>
+      <div className="flex items-center gap-2">
+        <span role="status" aria-live="polite" className={`${label} text-slate-500 dark:text-slate-400`}>
+          <ButtonSpinner />
+          {job.state === "indexing" ? "Indexing…" : "Uploading…"}
+        </span>
+        <button type="button" onClick={() => onDismiss(job.id)} aria-label="Cancel upload" title="Cancel upload" className={cancelBtnCls}>
+          <X size={13} />
+        </button>
+      </div>
     );
   }
 
@@ -99,9 +121,12 @@ export function UploadProgress({ job, onRetry, onDismiss }: UploadProgressProps)
           style={{ transform: `scaleX(${job.progress / 100})` }}
         />
       </div>
-      <span className="num w-16 text-right text-xs text-slate-600 dark:text-slate-400">
+      <span className="num w-12 text-right text-xs text-slate-600 dark:text-slate-400">
         {job.progress}%
       </span>
+      <button type="button" onClick={() => onDismiss(job.id)} aria-label="Cancel upload" title="Cancel upload" className={cancelBtnCls}>
+        <X size={13} />
+      </button>
     </div>
   );
 }

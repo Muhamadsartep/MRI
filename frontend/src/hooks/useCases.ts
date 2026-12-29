@@ -68,12 +68,24 @@ export function useCases({
   const remove = useCallback((id: string) => {
     setSnapshot((prev) => {
       if (!prev?.data.items.some((c) => c.id === id)) return prev;
+      const total = Math.max(0, prev.data.total - 1);
+      const totalPages = Math.max(1, Math.ceil(total / prev.data.pageSize));
       return {
         ...prev,
-        data: { ...prev.data, items: prev.data.items.filter((c) => c.id !== id), total: prev.data.total - 1 },
+        data: { ...prev.data, items: prev.data.items.filter((c) => c.id !== id), total, totalPages },
       };
     });
   }, []);
+
+  useEffect(() => {
+    if (snapshot?.key === requestKey && snapshot.data.items.length === 0 && page > 1) {
+      setCursor((prev) => (
+        prev.filterKey === filterKey && prev.page === page
+          ? { filterKey, page: Math.max(1, Math.min(page - 1, snapshot.data.totalPages)) }
+          : prev
+      ));
+    }
+  }, [filterKey, page, requestKey, snapshot]);
 
   useEffect(() => {
     const request = { ...JSON.parse(filterKey) as Omit<CaseListQuery, "page">, page };

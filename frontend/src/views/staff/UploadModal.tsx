@@ -21,6 +21,7 @@ import {
 } from "../../lib/attachments";
 import { MODALITIES, URGENCIES, type Modality, type PaymentStatus, type Urgency } from "../../types/case";
 
+const MAX_ZIP_BYTES = 500 * 1024 * 1024;
 const GENDERS = ["Male", "Female", "Other"] as const;
 const BODY_PART_SUGGESTIONS = [
   "Brain",
@@ -49,7 +50,11 @@ function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex rounded-md bg-slate-100 p-1 dark:bg-slate-800">
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="flex h-9 items-center rounded-lg bg-slate-100/80 p-0.5 dark:bg-slate-900 dark:ring-1 dark:ring-slate-800"
+    >
       {options.map((opt) => {
         const active = opt === value;
         return (
@@ -59,7 +64,7 @@ function Segmented<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(opt)}
-            className={`flex-1 rounded px-3 py-1.5 text-sm font-medium transition-colors ${
+            className={`h-8 flex-1 rounded-md px-3 text-xs font-medium transition-colors ${
               active
                 ? activeClass(opt)
                 : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
@@ -127,11 +132,19 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
       setError("Only .zip files containing DICOM images are accepted.");
       return;
     }
+    if (candidate.size === 0) {
+      setError("The selected .zip file is empty.");
+      return;
+    }
+    if (candidate.size > MAX_ZIP_BYTES) {
+      setError("ZIP archive exceeds the 500 MB upload limit.");
+      return;
+    }
     setError(null);
     setFile(candidate);
   }
 
-  function onDrop(e: DragEvent<HTMLDivElement>) {
+  function onDrop(e: DragEvent<HTMLButtonElement>) {
     e.preventDefault();
     setDragging(false);
     pickFile(e.dataTransfer.files[0]);
@@ -142,8 +155,16 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
     const selected = [...attachmentFiles];
     const errors: typeof attachmentErrors = [];
     for (const candidate of files) {
-      const message = attachmentFileError(candidate) ??
-        (selected.length >= MAX_ATTACHMENTS_PER_CASE ? "The study can have up to 10 attachments." : null);
+      const isDuplicate = selected.some(
+        (existing) =>
+          existing.name === candidate.name &&
+          existing.size === candidate.size &&
+          existing.lastModified === candidate.lastModified,
+      );
+      const message = isDuplicate
+        ? "Already selected for upload."
+        : attachmentFileError(candidate) ??
+          (selected.length >= MAX_ATTACHMENTS_PER_CASE ? "The study can have up to 10 attachments." : null);
       if (message) errors.push({ file: candidate.name, message });
       else selected.push(candidate);
     }
@@ -196,7 +217,7 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             Cancel
           </button>
@@ -204,7 +225,7 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
             type="submit"
             form="upload-form"
             disabled={!canSubmit}
-            className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <CloudUpload size={16} />
             Upload case
@@ -213,8 +234,19 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
       }
     >
       <form id="upload-form" onSubmit={handleSubmit} className="space-y-4">
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".zip,application/zip"
+          className="hidden"
+          onChange={(e) => {
+            pickFile(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
         {/* Drop zone */}
-        <div
+        <button
+          type="button"
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -222,42 +254,28 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
           onClick={() => inputRef.current?.click()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") inputRef.current?.click();
-          }}
-          role="button"
-          tabIndex={0}
-          className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-8 text-center transition-colors ${
+          className={`flex w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed px-4 py-5 text-center transition-colors ${
             dragging
               ? "border-sky-500 bg-sky-50 dark:bg-sky-500/10"
-              : "border-slate-300 hover:border-slate-400 dark:border-slate-700 dark:hover:border-slate-500"
+              : "border-slate-300 hover:border-slate-400 hover:bg-slate-50/50 dark:border-slate-700 dark:hover:border-slate-500 dark:hover:bg-slate-800/30"
           }`}
         >
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".zip,application/zip"
-            className="hidden"
-            onChange={(e) => {
-              pickFile(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
           {file ? (
             <>
-              <FileArchive size={32} className="text-sky-500" />
+              <FileArchive size={28} className="text-sky-500" />
               <p className="max-w-full text-sm font-medium break-all">{file.name}</p>
-              <p className="text-xs text-slate-500">{formatBytes(file.size)}</p>
-              <p className="text-xs text-slate-400">Click or drop to replace</p>
+              <p className="text-xs text-slate-500">
+                {formatBytes(file.size)} · Click or drop to replace
+              </p>
             </>
           ) : (
             <>
-              <CloudUpload size={32} className="text-slate-400" />
+              <CloudUpload size={28} className="text-slate-400" />
               <p className="text-sm font-medium">Drag &amp; drop a DICOM .zip here</p>
               <p className="text-xs text-slate-500">or click to browse (up to 500 MB)</p>
             </>
           )}
-        </div>
+        </button>
 
         <div className="space-y-1.5">
           <input
@@ -284,31 +302,36 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
               setDraggingAttachments(false);
               pickAttachments(e.dataTransfer.files);
             }}
-            className={`flex w-full items-center gap-2 rounded-md border border-dashed px-3 py-2.5 text-left ${
+            className={`flex w-full items-center gap-2.5 rounded-lg border border-dashed px-3 py-2 text-start transition-colors ${
               draggingAttachments
                 ? "border-sky-500 bg-sky-50 dark:bg-sky-500/10"
-                : "border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                : "border-slate-300/90 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800/50"
             }`}
           >
-            <Paperclip size={17} className="shrink-0 text-slate-500" />
-            <span>
-              <span className="block text-sm font-medium">Attach Referral / Request / Prior Files (Images or PDF)</span>
-              <span className="block text-xs text-slate-500 dark:text-slate-400">
-                Optional · Drop files or browse · PNG, JPEG, WebP or PDF · Up to 10 files, 10 MiB each
+            <Paperclip size={16} className="shrink-0 text-slate-400 dark:text-slate-500" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-medium text-slate-800 dark:text-slate-200">
+                Attach referral or prior files (optional)
+              </span>
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                PNG, JPG, WebP, PDF · up to 10 files, 10 MiB each
               </span>
             </span>
           </button>
           {attachmentFiles.length > 0 && (
             <ul className="space-y-0.5">
               {attachmentFiles.map((attachment, index) => (
-                <li key={`${attachment.name}:${index}`} className="flex items-center gap-2 pl-2 text-xs">
+                <li key={`${attachment.name}:${index}`} className="flex items-center gap-2 ps-2 text-xs">
                   <span className="min-w-0 flex-1 truncate" title={attachment.name}>{attachment.name}</span>
                   <span className="shrink-0 text-slate-500">{formatAttachmentSize(attachment.size)}</span>
                   <button
                     type="button"
                     aria-label={`Remove ${attachment.name} from upload`}
-                    onClick={() => setAttachmentFiles((files) => files.filter((_, i) => i !== index))}
-                    className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    onClick={() => {
+                      setAttachmentFiles((files) => files.filter((_, i) => i !== index));
+                      setAttachmentErrors([]);
+                    }}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                   >
                     <X size={14} />
                   </button>
@@ -344,6 +367,11 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
               value={patientAge}
               onChange={(e) => setPatientAge(e.target.value)}
             />
+            {ageInvalid && (
+              <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                0–130 only.
+              </p>
+            )}
           </Field>
           <Field label="Gender" className="sm:col-span-2">
             <select className={inputCls} value={patientGender} onChange={(e) => setPatientGender(e.target.value)}>
@@ -363,7 +391,7 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
               options={MODALITIES}
               value={modality}
               onChange={changeModality}
-              activeClass={() => "bg-white text-slate-900 dark:bg-slate-600 dark:text-white"}
+              activeClass={() => "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"}
             />
           </div>
           <Field label="Body part *" className="sm:col-span-2">
@@ -390,8 +418,8 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
               onChange={setUrgency}
               activeClass={(v) =>
                 v === "STAT"
-                  ? "bg-red-600 text-white"
-                  : "bg-white text-slate-900 dark:bg-slate-600 dark:text-white"
+                  ? "bg-red-600 text-white shadow-xs"
+                  : "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
               }
             />
           </div>
@@ -401,7 +429,6 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
               className={inputCls}
               value={patientCode}
               onChange={(e) => setPatientCode(e.target.value)}
-              placeholder="Links this patient's studies"
             />
           </Field>
           <Field label="Phone" className="sm:col-span-2">
@@ -458,7 +485,7 @@ export function UploadModal({ onClose, onSubmit }: UploadModalProps) {
         {error && (
           <p
             role="alert"
-            className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300"
+            className="rounded-lg border border-red-200/80 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
           >
             {error}
           </p>

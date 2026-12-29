@@ -16,7 +16,9 @@ const DOT: Record<Tone, string> = {
 export function StatusDot({ tone, pulse = false }: { tone: Tone; pulse?: boolean }) {
   return (
     <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
-      {pulse && <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${DOT[tone]}`} />}
+      {pulse && (
+        <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 motion-reduce:animate-none ${DOT[tone]}`} />
+      )}
       <span className={`relative inline-flex h-2 w-2 rounded-full ${DOT[tone]}`} />
     </span>
   );
@@ -62,7 +64,7 @@ export function StatusBadge({ status }: { status: CaseStatus }) {
       <StatusDot tone="emerald" />
       Finalized
       {status === "PRINTED" && <span className="font-normal text-slate-500 dark:text-slate-400">· printed</span>}
-      <Lock size={11} className="text-slate-400" aria-hidden />
+      <Lock size={11} className="text-slate-400 dark:text-slate-500" aria-hidden />
     </span>
   );
 }
@@ -89,7 +91,7 @@ export function SourceBadge({ source }: { source: CaseSource }) {
   return (
     <span
       title={push ? "Received automatically from the scanner" : "Uploaded by staff as a ZIP archive"}
-      className="num inline-block rounded border border-slate-300 px-1 py-px text-[10px] leading-4 font-medium whitespace-nowrap text-slate-600 dark:border-slate-700 dark:text-slate-400"
+      className="num inline-block rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] leading-3.5 font-medium whitespace-nowrap text-slate-600 dark:bg-slate-800 dark:text-slate-400"
     >
       {push ? "DICOM PUSH" : "ZIP"}
     </span>
@@ -104,7 +106,7 @@ export function AttachmentBadge({ count = 0 }: { count?: number }) {
       role="img"
       aria-label={title}
       title={title}
-      className="ml-1.5 inline-flex items-center gap-0.5 align-middle text-slate-500 dark:text-slate-400"
+      className="ms-1.5 inline-flex items-center gap-0.5 align-middle text-slate-500 dark:text-slate-400"
     >
       <Paperclip size={13} aria-hidden="true" />
       <span className="num text-[11px]" aria-hidden="true">{count}</span>

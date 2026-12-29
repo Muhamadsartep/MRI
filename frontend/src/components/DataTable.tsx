@@ -75,12 +75,12 @@ export function SortTh<K extends string>({
     <th
       scope="col"
       aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-      className={`${thBase} ${align === "right" ? "text-right" : "text-left"} ${className}`}
+      className={`${thBase} ${align === "right" ? "text-end" : "text-start"} ${className}`}
     >
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`inline-flex items-center gap-1 uppercase hover:text-slate-900 dark:hover:text-slate-100 ${
+        className={`inline-flex items-center gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-slate-100 ${
           align === "right" ? "flex-row-reverse" : ""
         } ${active ? "text-slate-900 dark:text-slate-100" : ""}`}
       >
@@ -98,20 +98,20 @@ export function SortTh<K extends string>({
 /** Plain (non-sortable) header cell with the same look. */
 export function Th({ children, align = "left", className = "" }: { children?: ReactNode; align?: "left" | "right"; className?: string }) {
   return (
-    <th scope="col" className={`${thBase} uppercase ${align === "right" ? "text-right" : "text-left"} ${className}`}>
+    <th scope="col" className={`${thBase} ${align === "right" ? "text-end" : "text-start"} ${className}`}>
       {children}
     </th>
   );
 }
 
 const thBase =
-  "sticky top-0 z-[1] border-b border-slate-200 bg-slate-100 px-3 py-1.5 text-[11px] font-semibold tracking-wide whitespace-nowrap text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400";
+  "sticky top-0 z-[1] border-b border-slate-200/80 bg-slate-50/95 px-3 py-2 text-[11px] font-semibold tracking-wide uppercase whitespace-nowrap text-slate-500 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400";
 
 /** Table body classes: hairline dividers and a quiet hover/focus row. */
-export const tbodyCls = "divide-y divide-slate-200 dark:divide-slate-800";
+export const tbodyCls = "divide-y divide-slate-200/70 dark:divide-slate-800/80";
 export const rowCls =
-  "cursor-default outline-none hover:bg-slate-100/70 focus-visible:bg-sky-50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-600 dark:hover:bg-slate-800/50 dark:focus-visible:bg-sky-500/10";
-export const tdCls = "px-3 py-1.5 align-middle";
+  "cursor-default transition-colors outline-none hover:bg-slate-50/90 focus-visible:bg-sky-50/80 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-600 dark:hover:bg-slate-800/40 dark:focus-visible:bg-sky-500/10";
+export const tdCls = "px-3 py-2 align-middle";
 
 /**
  * Keyboard navigation for a worklist: put `tabIndex={0}`, `data-row` and this handler on each `<tr>`.

@@ -84,7 +84,7 @@ export function WorklistDateFilters({ value, onChange, popoverAlign = "right" }:
       </div>
 
       {hasRange ? (
-        <div className="inline-flex h-9 items-center rounded-lg bg-sky-50 text-sky-700 ring-1 ring-sky-200/80 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30">
+        <div className="inline-flex h-9 items-center rounded-lg bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
           <button
             type="button"
             aria-expanded={open}
@@ -92,7 +92,7 @@ export function WorklistDateFilters({ value, onChange, popoverAlign = "right" }:
             aria-label={`Date range: ${dateFilterLabel(value)}`}
             title="Date range"
             onClick={toggleRange}
-            className="inline-flex h-full items-center gap-1.5 rounded-l-lg pl-2.5 pr-1.5 text-xs font-medium whitespace-nowrap hover:bg-sky-100/60 dark:hover:bg-sky-500/20"
+            className="inline-flex h-full items-center gap-1.5 rounded-s-lg ps-2.5 pe-1.5 text-xs font-medium whitespace-nowrap transition-colors hover:bg-sky-100/70 dark:hover:bg-sky-500/20"
           >
             <CalendarRange size={14} aria-hidden="true" />
             <span className="num">{dateFilterLabel(value)}</span>
@@ -107,7 +107,7 @@ export function WorklistDateFilters({ value, onChange, popoverAlign = "right" }:
               onChange(today);
               setOpen(false);
             }}
-            className="inline-flex h-full items-center justify-center rounded-r-lg px-1.5 text-sky-600 hover:bg-sky-100/80 hover:text-sky-900 dark:text-sky-300 dark:hover:bg-sky-500/25 dark:hover:text-white"
+            className="inline-flex h-full items-center justify-center rounded-e-lg px-1.5 text-sky-600 transition-colors hover:bg-sky-100 hover:text-sky-900 dark:text-sky-300 dark:hover:bg-sky-500/25 dark:hover:text-white"
           >
             <X size={13} aria-hidden="true" />
           </button>
@@ -134,8 +134,8 @@ export function WorklistDateFilters({ value, onChange, popoverAlign = "right" }:
         <form
           id={rangeId}
           aria-label="Custom date range"
-          className={`absolute top-full z-30 mt-2 flex w-max max-w-[calc(100vw-2rem)] flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-lg shadow-slate-900/10 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/40 ${
-            popoverAlign === "left" ? "left-0" : "right-0"
+          className={`absolute top-full z-30 mt-2 flex w-max max-w-[calc(100vw-2rem)] flex-wrap items-end gap-2 rounded-xl border border-slate-200/90 bg-white p-3 shadow-lg shadow-slate-900/10 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/40 ${
+            popoverAlign === "left" ? "start-0" : "end-0"
           }`}
           onSubmit={(event) => {
             event.preventDefault();
@@ -156,13 +156,13 @@ export function WorklistDateFilters({ value, onChange, popoverAlign = "right" }:
           <button
             type="submit"
             disabled={invalidRange || (!from && !to)}
-            className="h-8 rounded-lg bg-sky-600 px-3 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-50"
+            className="h-8 rounded-lg bg-sky-600 px-3 text-xs font-medium text-white transition-colors hover:bg-sky-700 disabled:opacity-50"
           >
             Apply
           </button>
           <button
             type="button"
-            className="h-8 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className="h-8 rounded-lg px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             onClick={() => {
               setFrom("");
               setTo("");

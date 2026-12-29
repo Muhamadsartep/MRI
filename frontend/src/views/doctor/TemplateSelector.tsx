@@ -98,7 +98,7 @@ export function TemplateSelector({
         onClick={toggle}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-left text-sm text-slate-300 hover:border-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 focus:outline-none disabled:opacity-40"
+        className="flex w-full items-center justify-between gap-2 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-start text-sm text-slate-300 hover:border-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 focus:outline-none disabled:opacity-40"
       >
         <span className={`truncate ${active ? "" : "text-slate-400"}`}>
           {active ? active.title : `Insert template (${modality})…`}
@@ -110,7 +110,7 @@ export function TemplateSelector({
       </button>
 
       {open && (
-        <div className="absolute z-30 mt-1 w-full min-w-[260px] rounded-lg border border-slate-700 bg-slate-900">
+        <div className="absolute z-30 mt-1 w-full min-w-[260px] rounded-lg border border-slate-800 bg-slate-900 shadow-lg shadow-black/40">
           <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
             <Search size={14} className="shrink-0 text-slate-500" />
             <input

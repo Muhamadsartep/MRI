@@ -46,10 +46,6 @@ export function MySignatureModal({ onClose }: { onClose: () => void }) {
             }}
           />
         </div>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          The image is printed above your name on the A4 report and shown on the public QR verification page for the
-          reports you finalize.
-        </p>
       </div>
     </Modal>
   );

@@ -91,11 +91,11 @@ export function Worklist({
                   : "border-transparent text-slate-500 hover:text-slate-300"
               }`}
             >
-              {t.label} <span className="num ml-1 text-xs text-slate-500">{t.count}</span>
+              {t.label} <span className="num ms-1 text-xs text-slate-500">{t.count}</span>
             </button>
           ))}
         </div>
-        <div role="group" aria-label="Case scope" className="mb-1 inline-flex overflow-hidden rounded-md border border-slate-700">
+        <div role="group" aria-label="Case scope" className="mb-1.5 inline-flex items-center rounded-lg bg-slate-900 p-0.5 ring-1 ring-slate-800">
           {(
             [
               { id: "mine", label: "My Cases", title: "Assigned to me" },
@@ -108,9 +108,9 @@ export function Worklist({
               title={s.title}
               aria-pressed={scope === s.id}
               onClick={() => onScopeChange(s.id)}
-              className={`px-2.5 py-1 text-xs font-medium ${
-                scope === s.id ? "bg-sky-600 text-white" : "text-slate-400 hover:bg-slate-800"
-              } ${s.id === "all" ? "border-l border-slate-700" : ""}`}
+              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                scope === s.id ? "bg-slate-800 text-slate-100 shadow-xs" : "text-slate-400 hover:text-slate-200"
+              }`}
             >
               {s.label}
             </button>
@@ -119,7 +119,7 @@ export function Worklist({
       </div>
 
       {error && cases.length > 0 && <p className="mt-2 text-xs text-red-400">Refresh failed: {error}</p>}
-      <div className="mt-2 min-h-0 flex-1 overflow-auto rounded-lg border border-slate-800 bg-slate-950">
+      <div className="mt-2 min-h-0 overflow-auto rounded-lg border border-slate-800 bg-slate-950">
           <table aria-busy={loading} className="w-full text-[13px]">
             <thead>
               <tr>
@@ -162,7 +162,7 @@ export function Worklist({
                       <td className={`${tdCls} whitespace-nowrap`}>
                         <span className="font-medium text-slate-300">{c.modality}</span>
                         <span className="text-slate-500"> · {c.bodyPart}</span>
-                        <span className="ml-1.5 align-middle">
+                        <span className="ms-1.5 align-middle">
                           <SourceBadge source={c.source} />
                         </span>
                         <AttachmentBadge count={c.attachmentCount} />
@@ -193,7 +193,7 @@ export function Worklist({
             </tbody>
           </table>
       </div>
-      <div className="shrink-0 pt-1.5">
+      <div className="shrink-0 pt-2">
         <Pager page={page} pageSize={pageSize} totalPages={totalPages} total={total} shown={cases.length}
           onPage={onPage} onPageSize={onPageSize} loading={loading} compact={compact} />
       </div>

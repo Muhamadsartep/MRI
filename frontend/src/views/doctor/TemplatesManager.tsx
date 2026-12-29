@@ -137,7 +137,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
             ))}
           </div>
 
-          <div className="flex items-center gap-2 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5">
+          <div className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1.5">
             <Search size={14} className="text-slate-500" />
             <input
               value={search}
@@ -148,7 +148,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
             />
           </div>
 
-          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto pe-1">
             {visible.length === 0 && (
               <li className="px-2 py-6 text-center text-sm text-slate-500">No templates found.</li>
             )}
@@ -160,7 +160,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
                     type="button"
                     disabled={busy}
                     onClick={() => openExisting(t)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60 ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-start text-sm disabled:cursor-not-allowed disabled:opacity-60 ${
                       selected
                         ? "border-sky-500 bg-sky-500/10"
                         : "border-transparent hover:border-slate-700 hover:bg-slate-800/70"
@@ -272,7 +272,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
                     type="button"
                     onClick={() => setConfirmDelete(true)}
                     disabled={busy}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/10 disabled:opacity-50"
                   >
                     <Trash2 size={14} />
                     Delete

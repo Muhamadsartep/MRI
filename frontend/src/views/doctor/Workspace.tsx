@@ -255,10 +255,10 @@ export function Workspace({
   }, [toggleReportPanel]);
 
   const iconBtn =
-    "inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2 py-0.5 text-xs font-medium text-slate-300 hover:bg-slate-800";
+    "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white";
 
   const mobileIconBtn =
-    "inline-flex shrink-0 items-center justify-center rounded-md border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800";
+    "inline-flex shrink-0 items-center justify-center rounded-md p-1.5 text-slate-300 transition-colors hover:bg-slate-800 hover:text-white";
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-slate-950 text-slate-300">
@@ -349,7 +349,7 @@ export function Workspace({
         {/* LEFT: viewer */}
         <section
           className={`${mobileTab === "viewer" ? "" : "invisible lg:visible"} absolute inset-0 flex min-h-0 min-w-0 flex-col lg:static ${
-            reportHidden ? "" : "lg:border-r lg:border-slate-800"
+            reportHidden ? "" : "lg:border-e lg:border-slate-800"
           }`}
         >
           <div className="hidden shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-900 px-3 py-1.5 lg:flex">
@@ -374,7 +374,7 @@ export function Workspace({
                 <Paperclip size={14} />
                 {attachmentCount !== undefined && <span className="num" aria-hidden>{attachmentCount}</span>}
               </button>
-              <span className="ml-1 truncate text-xs text-slate-500">
+              <span className="ms-1 truncate text-xs text-slate-500">
                 {c.modality} · {c.bodyPart}
               </span>
             </div>
@@ -503,7 +503,7 @@ export function Workspace({
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
               <span className="num">{accessionOf(c)}</span> · {formatAgeGender(c)} · {c.modality} · {c.bodyPart}
-              <span className="ml-1.5 align-middle">
+              <span className="ms-1.5 align-middle">
                 <SourceBadge source={c.source} />
               </span>
             </p>
@@ -515,7 +515,7 @@ export function Workspace({
             <PriorStudiesPanel priors={priors} error={priorsError} onRetry={reloadPriors} />
             {c.clinicalNotes && (
               <p className="mt-2 max-h-20 overflow-y-auto rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[13px] leading-relaxed text-slate-300">
-                <span className="mr-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                <span className="me-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                   Clinical history
                 </span>
                 {c.clinicalNotes}
@@ -524,23 +524,24 @@ export function Workspace({
           </div>
 
           {/* Templates */}
-          <div className="flex shrink-0 items-center gap-2 border-b border-slate-800 px-4 py-2.5">
-            <TemplateSelector
-              templates={templates}
-              modality={c.modality}
-              disabled={locked}
-              onSelect={(t) => void applyTemplate(t)}
-            />
-            <button
-              type="button"
-              onClick={() => setManagerOpen(true)}
-              title="Manage report templates"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
-            >
-              <Settings2 size={14} />
-              Templates
-            </button>
-          </div>
+          {!locked && (
+            <div className="flex shrink-0 items-center gap-2 border-b border-slate-800 px-4 py-2.5">
+              <TemplateSelector
+                templates={templates}
+                modality={c.modality}
+                onSelect={(t) => void applyTemplate(t)}
+              />
+              <button
+                type="button"
+                onClick={() => setManagerOpen(true)}
+                title="Manage report templates"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                <Settings2 size={14} />
+                Templates
+              </button>
+            </div>
+          )}
 
           {/* Editor */}
           <div className="flex min-h-[18rem] min-w-0 flex-1 flex-col px-4 py-3">
@@ -550,12 +551,11 @@ export function Workspace({
               </label>
               {locked && c.lockedAt && (
                 <span
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400"
+                  className="inline-flex items-center gap-1.5 text-xs text-slate-400"
                   title="Finalized. Changes go in as an addendum."
                 >
-                  <Lock size={12} />
-                  Finalized
-                  <span className="num font-normal text-slate-500">{formatStamp(c.lockedAt)}</span>
+                  <Lock size={12} className="text-emerald-400" />
+                  <span className="num">{formatStamp(c.lockedAt)}</span>
                 </span>
               )}
               <div className={`flex items-center gap-1.5 ${locked ? "hidden" : ""}`}>
@@ -666,7 +666,7 @@ export function Workspace({
                   <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-500" />
                 </span>
                 <p className="min-w-0 break-words text-slate-300">
-                  <span className="mr-1.5 text-xs font-semibold tracking-wide text-red-300 uppercase">Listening</span>
+                  <span className="me-1.5 text-xs font-semibold tracking-wide text-red-300 uppercase">Listening</span>
                   {dictation.interim ? (
                     <span className="text-slate-400 italic">{dictation.interim}</span>
                   ) : (
@@ -679,34 +679,35 @@ export function Workspace({
 
           {/* Sign */}
           <div className="sticky bottom-0 shrink-0 space-y-2 border-t border-slate-800 bg-slate-950 px-4 py-3">
-            <label className="block">
-              <span className="mb-1 block text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-                Radiologist
-              </span>
-              <input
-                value={doctorName}
-                onChange={(e) => setDoctorName(e.target.value)}
-                disabled={locked}
-                className="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-slate-300 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30 disabled:opacity-60"
-              />
-            </label>
             {locked ? (
-              <p className="rounded-md border border-slate-800 px-3 py-1.5 text-center text-xs text-slate-400">
+              <p className="text-center text-xs text-slate-400">
                 Finalized by {c.doctorName ? splitDoctorName(c.doctorName).name : "radiologist"}
               </p>
             ) : (
-              <button
-                type="button"
-                onClick={() => void handleSign()}
-                disabled={!canSign}
-                className="flex w-full items-center justify-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {submitting ? <ButtonSpinner /> : <PenLine size={16} />}
-                Finalize report
-                <kbd className="num ml-1 hidden rounded bg-sky-700/60 px-1.5 py-0.5 text-[10px] font-medium xl:inline">
-                  Ctrl ↵
-                </kbd>
-              </button>
+              <>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                    Radiologist
+                  </span>
+                  <input
+                    value={doctorName}
+                    onChange={(e) => setDoctorName(e.target.value)}
+                    className="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-slate-300 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void handleSign()}
+                  disabled={!canSign}
+                  className="flex w-full items-center justify-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {submitting ? <ButtonSpinner /> : <PenLine size={16} />}
+                  Finalize report
+                  <kbd className="num ms-1 hidden rounded bg-sky-700/60 px-1.5 py-0.5 text-[10px] font-medium xl:inline">
+                    Ctrl ↵
+                  </kbd>
+                </button>
+              </>
             )}
           </div>
         </aside>

@@ -45,15 +45,13 @@ export function AddendumSection({ caseRecord: c, onUpdated }: AddendumSectionPro
   return (
     <section aria-label="Addenda" className="mt-3 space-y-2">
       <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-        Addenda{addendums.length > 0 && <span className="ml-1.5 text-slate-600">{addendums.length}</span>}
+        Addenda{addendums.length > 0 && <span className="ms-1.5 text-slate-600">{addendums.length}</span>}
       </h3>
 
-      {addendums.length === 0 ? (
-        <p className="text-sm text-slate-500">No addenda.</p>
-      ) : (
+      {addendums.length > 0 && (
         <ol className="space-y-2">
           {addendums.map((a, i) => (
-            <li key={a.id} className="rounded-lg border-l-2 border-sky-500 bg-slate-900 px-3 py-2">
+            <li key={a.id} className="rounded-lg border-s-2 border-sky-500 bg-slate-900 px-3 py-2">
               <p className="text-xs font-semibold text-slate-400">
                 Addendum {i + 1} · {formatDateTime(a.createdAt)} · {splitDoctorName(a.doctorName).name}
               </p>

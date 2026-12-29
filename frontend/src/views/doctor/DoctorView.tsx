@@ -171,20 +171,20 @@ export function DoctorView() {
         </div>
       ) : (
         <div className="mx-auto flex h-full max-w-[96rem] flex-col p-3 sm:p-4">
-          <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
+          <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
             <h1 className="text-base font-semibold">Worklist</h1>
-            <button
-              type="button"
-              onClick={() => void refresh()}
-              aria-label="Refresh"
-              title="Refresh"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
-            >
-              <RefreshCw size={16} aria-hidden="true" className={loading ? "animate-spin" : ""} />
-            </button>
-          </div>
-          <div className="mb-3 shrink-0">
-            <WorklistDateFilters value={dateFilter} onChange={setDateFilter} popoverAlign="left" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <WorklistDateFilters value={dateFilter} onChange={setDateFilter} popoverAlign="right" />
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                aria-label="Refresh"
+                title="Refresh"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
+              >
+                <RefreshCw size={16} aria-hidden="true" className={loading ? "animate-spin" : ""} />
+              </button>
+            </div>
           </div>
           <div className="min-h-0 flex-1">{renderWorklist("full")}</div>
         </div>
@@ -194,10 +194,10 @@ export function DoctorView() {
       {selected && drawerOpen && (
         <div className="absolute inset-0 z-20 flex" onMouseDown={() => setDrawerOpen(false)}>
           <div
-            className="flex h-full w-full max-w-md flex-col border-r border-slate-800 bg-slate-950 p-3 sm:w-[26rem]"
+            className="flex h-full w-full max-w-md flex-col border-e border-slate-800 bg-slate-950 p-3 sm:w-[26rem]"
             onMouseDown={(e) => e.stopPropagation()}
           >
-            <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
+            <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">Worklist</h2>
               <button
                 type="button"
@@ -208,7 +208,7 @@ export function DoctorView() {
                 <X size={16} />
               </button>
             </div>
-            <div className="mb-3 shrink-0">
+            <div className="mb-2.5 shrink-0">
               <WorklistDateFilters value={dateFilter} onChange={setDateFilter} popoverAlign="left" />
             </div>
             <div className="min-h-0 flex-1">{renderWorklist("compact")}</div>

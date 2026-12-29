@@ -51,7 +51,7 @@ export function PriorStudiesPanel({ priors, error, onRetry }: PriorStudiesPanelP
       </button>
 
       {open && (
-        <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto pr-0.5" aria-label="Prior studies">
+        <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto pe-0.5" aria-label="Prior studies">
           {priors.map((p) => {
             const previewing = previewId === p.id;
             return (
@@ -96,13 +96,13 @@ export function PriorStudiesPanel({ priors, error, onRetry }: PriorStudiesPanelP
                       href={p.ohifUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                      className="ms-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800"
                     >
                       <ExternalLink size={13} />
                       Open in OHIF
                     </a>
                   ) : (
-                    <span className="ml-auto text-xs text-slate-600">No images linked</span>
+                    <span className="ms-auto text-xs text-slate-600">No images linked</span>
                   )}
                 </div>
               </li>

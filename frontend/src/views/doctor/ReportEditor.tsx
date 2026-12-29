@@ -367,7 +367,7 @@ export const ReportEditor = forwardRef<ReportEditorHandle, ReportEditorProps>(fu
         className="relative min-h-0 min-w-0 flex-1 cursor-text overflow-x-hidden overflow-y-auto p-3 text-[15px] leading-relaxed text-slate-200"
       >
         {isEmpty && !readOnly && (
-          <span className="pointer-events-none absolute top-3 left-3 text-[15px] text-slate-600 select-none">
+          <span className="pointer-events-none absolute top-3 start-3 text-[15px] text-slate-600 select-none">
             {placeholder}
           </span>
         )}

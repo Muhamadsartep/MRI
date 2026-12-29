@@ -1,5 +1,6 @@
 import { RefreshCw, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useConfirm } from "../../components/ConfirmDialog";
 import { TableSkeleton } from "../../components/Loading";
 import { useCaseDetail } from "../../hooks/useCaseDetail";
 import { useCases } from "../../hooks/useCases";
@@ -14,6 +15,7 @@ import { Workspace } from "./Workspace";
 const POLL_MS = 10_000;
 
 export function DoctorView() {
+  const confirm = useConfirm();
   const { templates, reload: reloadTemplates } = useTemplates();
 
   const [tab, setTab] = useState<WorklistTab>("PENDING");
@@ -33,14 +35,55 @@ export function DoctorView() {
     sortDir: sort.dir,
   });
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [workspaceDirty, setWorkspaceDirty] = useState(false);
+  const navigatingRef = useRef(false);
   const filterActive = dateFilter.kind !== "all";
 
   const { record: selected, error: detailError, reload: reloadDetail, replace: updateDetail } = useCaseDetail(selectedId, POLL_MS);
 
-  function open(c: CaseSummary) {
-    setSelectedId(c.id);
-    setDrawerOpen(false);
+  async function confirmLeaveDirty(): Promise<boolean> {
+    if (!workspaceDirty || !selected || selected.lockedAt !== null) return true;
+    return confirm({
+      title: "Discard unsaved report?",
+      message: "Your draft report has not been finalized and will be lost.",
+      confirmLabel: "Discard",
+      tone: "danger",
+    });
+  }
+
+  async function requestBack() {
+    if (navigatingRef.current) return;
+    navigatingRef.current = true;
+    try {
+      if (!(await confirmLeaveDirty())) return;
+      setWorkspaceDirty(false);
+      setSelectedId(null);
+      setDrawerOpen(false);
+    } finally {
+      navigatingRef.current = false;
+    }
+  }
+
+  async function open(c: CaseSummary) {
+    if (c.id === selectedIdRef.current) {
+      setDrawerOpen(false);
+      return;
+    }
+    if (navigatingRef.current) return;
+    navigatingRef.current = true;
+    try {
+      if (!(await confirmLeaveDirty())) return;
+      setWorkspaceDirty(false);
+      setSelectedId(c.id);
+      setDrawerOpen(false);
+    } finally {
+      navigatingRef.current = false;
+    }
   }
 
   function handleCaseUpdated(c: CaseRecord) {
@@ -50,11 +93,17 @@ export function DoctorView() {
   }
 
   async function handleSigned(signed: CaseRecord) {
-    // Pick the next pending case before the list refreshes (only meaningful while the Pending tab is showing).
-    const next = tab === "PENDING" ? (cases.find((c) => c.status === "PENDING" && c.id !== signed.id) ?? null) : null;
-    await refresh(true);
+    setWorkspaceDirty(false);
+    upsert(signed);
+    updateDetail(signed);
+    const pageData = await refresh(true);
+    // Do not hijack navigation if the doctor already backed out or switched cases while refreshing.
+    if (selectedIdRef.current !== signed.id) return;
+    const pool = pageData?.items ?? [];
+    const next = tab === "PENDING" ? (pool.find((c) => c.status === "PENDING" && c.id !== signed.id) ?? null) : null;
     if (next) {
-      open(next);
+      setSelectedId(next.id);
+      setDrawerOpen(false);
     } else {
       setSelectedId(null);
       setTab("PENDING");
@@ -79,7 +128,7 @@ export function DoctorView() {
       sort={sort}
       onSort={toggleSort}
       selectedId={selectedId}
-      onSelect={open}
+      onSelect={(c) => void open(c)}
       loading={loading}
       error={error}
       filtered={filterActive}
@@ -93,15 +142,25 @@ export function DoctorView() {
           key={selected.id}
           caseRecord={selected}
           templates={templates}
-          onBack={() => setSelectedId(null)}
+          onBack={() => void requestBack()}
           onOpenWorklist={() => setDrawerOpen(true)}
           onSigned={(c) => void handleSigned(c)}
           onCaseUpdated={handleCaseUpdated}
           onTemplatesChanged={reloadTemplates}
+          onDirtyChange={setWorkspaceDirty}
         />
       ) : selectedId ? (
         <div className="space-y-3 p-4">
-          <button type="button" className="text-sm underline" onClick={() => setSelectedId(null)}>Back to worklist</button>
+          <button
+            type="button"
+            className="text-sm underline"
+            onClick={() => {
+              setWorkspaceDirty(false);
+              setSelectedId(null);
+            }}
+          >
+            Back to worklist
+          </button>
           {detailError ? (
             <p role="alert" className="text-sm text-red-300">
               {detailError} <button type="button" className="underline" onClick={() => void reloadDetail()}>Retry</button>

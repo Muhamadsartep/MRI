@@ -230,13 +230,24 @@ export const ReportEditor = forwardRef<ReportEditorHandle, ReportEditorProps>(fu
         }
         const needsLeadingSpace = prevChar !== "" && !/[\s\n]$/.test(prevChar) && !/^[\n.,]/.test(chunk);
         const finalText = (needsLeadingSpace ? " " : "") + chunk;
-        const html = finalText.includes("\n")
+        const content = finalText.includes("\n")
           ? finalText
               .split("\n\n")
               .map((p) => `<p>${p.split("\n").map((l) => l.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")).join("<br>")}</p>`)
               .join("")
-          : finalText;
-        editor.chain().focus().insertContent(html).run();
+          : { type: "text", text: finalText };
+
+        // Do not yank focus out of another text input (e.g. Radiologist or Template title) while dictating.
+        const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+        const typingElsewhere = Boolean(
+          active &&
+          active !== editor.view.dom &&
+          !editor.view.dom.contains(active) &&
+          (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable),
+        );
+        const chain = editor.chain();
+        if (!typingElsewhere) chain.focus();
+        chain.insertContent(content).run();
       },
     }),
     [editor, readOnly],

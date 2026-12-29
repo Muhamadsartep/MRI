@@ -24,7 +24,7 @@ interface UseCases {
   loading: boolean;
   liveSearch: boolean;
   error: string | null;
-  refresh: (silent?: boolean) => Promise<void>;
+  refresh: (silent?: boolean) => Promise<CaseListPage | null>;
   /** Update a visible case; the server decides placement and inclusion on refresh. */
   upsert: (c: CaseSummary) => void;
   /** Drop a case locally (after a delete). */
@@ -47,7 +47,7 @@ export function useCases({
   const requestKey = `${filterKey}:${page}`;
   const [snapshot, setSnapshot] = useState<{ key: string; filterKey: string; scopeKey: string; data: CaseListPage } | null>(null);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
-  const refreshRef = useRef<(silent?: boolean) => Promise<void>>(async () => {});
+  const refreshRef = useRef<(silent?: boolean) => Promise<CaseListPage | null>>(async () => null);
   const previous = useRef<{ scopeKey: string; search?: string } | null>(null);
 
   const refresh = useCallback((silent?: boolean) => refreshRef.current(silent), []);
@@ -92,23 +92,25 @@ export function useCases({
     const searchOnly = previous.current?.scopeKey === scopeKey && previous.current.search !== search;
     previous.current = { scopeKey, search };
     let active: AbortController | null = null;
-    const load = async (silent = false) => {
+    const load = async (silent = false): Promise<CaseListPage | null> => {
       active?.abort();
       const current = new AbortController();
       active = current;
       try {
         const data = await listCases(request, { silent, signal: current.signal });
-        if (current.signal.aborted) return;
+        if (current.signal.aborted) return null;
         if (data.page > data.totalPages) {
           setCursor((prev) => prev.filterKey === filterKey && prev.page === page
             ? { filterKey, page: data.totalPages }
             : prev);
-          return;
+          return null;
         }
         setSnapshot({ key: requestKey, filterKey, scopeKey, data });
         setFailure(null);
+        return data;
       } catch (err) {
         if (!current.signal.aborted) setFailure({ key: requestKey, message: getErrorMessage(err) });
+        return null;
       } finally {
         if (active === current) active = null;
       }
@@ -118,7 +120,7 @@ export function useCases({
     const timer = pollMs ? window.setInterval(() => { if (!active) void load(true); }, pollMs) : undefined;
     return () => {
       active?.abort();
-      refreshRef.current = async () => {};
+      refreshRef.current = async () => null;
       if (timer !== undefined) window.clearInterval(timer);
     };
   }, [filterKey, page, pollMs, requestKey, scopeKey, search]);

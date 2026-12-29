@@ -7,7 +7,7 @@ import { splitDoctorName } from "../../lib/format";
 /** A radiologist's own signature / stamp. Saved immediately; used on every report they sign from now on. */
 export function MySignatureModal({ onClose }: { onClose: () => void }) {
   const user = useCurrentUser();
-  const { refreshUser } = useAuth();
+  const { refreshUser, updateSignatureUrl } = useAuth();
   const toast = useToast();
   const { name, title } = splitDoctorName(user.fullName);
   const medicalTitle = user.medicalTitle?.trim() || title;
@@ -40,6 +40,7 @@ export function MySignatureModal({ onClose }: { onClose: () => void }) {
             userId={user.id}
             signatureUrl={user.signatureUrl}
             onChanged={(r) => {
+              updateSignatureUrl(r.signatureUrl);
               toast.success(r.signatureUrl ? "Signature saved" : "Signature removed");
               void refreshUser();
             }}

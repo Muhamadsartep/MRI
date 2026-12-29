@@ -46,12 +46,14 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
   };
 
   function openExisting(t: ReportTemplate) {
+    if (busy) return;
     setSelection({ kind: "existing", id: t.id });
     setDraft({ title: t.title, modality: t.modality, content: toEditorHtml(t.content) });
     setConfirmDelete(false);
   }
 
   function openNew() {
+    if (busy) return;
     setSelection({ kind: "new" });
     setDraft({ title: "", modality: filter === "ALL" ? defaultModality : filter, content: "" });
     setConfirmDelete(false);
@@ -60,7 +62,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
   const valid = draft.title.trim() !== "" && hasVisibleReportText(draft.content);
 
   async function handleSave() {
-    if (!valid || selection.kind === "none") return;
+    if (!valid || selection.kind === "none" || busy) return;
     setBusy(true);
     try {
       const payload: TemplateInput = {
@@ -110,8 +112,9 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
         <div className={`${selection.kind === "none" ? "flex" : "hidden md:flex"} min-h-0 min-w-0 flex-col gap-2`}>
           <button
             type="button"
+            disabled={busy}
             onClick={openNew}
-            className="inline-flex items-center justify-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-700"
+            className="inline-flex items-center justify-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus size={16} />
             Add New Template
@@ -155,8 +158,9 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
                 <li key={t.id}>
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => openExisting(t)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-sm ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60 ${
                       selected
                         ? "border-sky-500 bg-sky-500/10"
                         : "border-transparent hover:border-slate-700 hover:bg-slate-800/70"
@@ -188,8 +192,9 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
           >
             <button
               type="button"
+              disabled={busy}
               onClick={() => setSelection({ kind: "none" })}
-              className="inline-flex items-center gap-1.5 self-start rounded-md px-1 py-0.5 text-xs font-medium text-slate-300 hover:bg-slate-800 md:hidden"
+              className="inline-flex items-center gap-1.5 self-start rounded-md px-1 py-0.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50 md:hidden"
             >
               <ArrowLeft size={14} />
               All templates
@@ -200,7 +205,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
                 <input
                   className={fieldCls}
                   value={draft.title}
-                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
                   disabled={busy}
                   placeholder="e.g. Brain MRI – Acute Infarct"
                   maxLength={200}
@@ -216,7 +221,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
                       role="radio"
                       aria-checked={draft.modality === m}
                       disabled={busy}
-                      onClick={() => setDraft({ ...draft, modality: m })}
+                      onClick={() => setDraft((prev) => ({ ...prev, modality: m }))}
                       className={`rounded px-3 py-1.5 text-sm font-medium ${
                         draft.modality === m ? "bg-slate-600 text-white" : "text-slate-400 hover:text-slate-300"
                       }`}
@@ -231,6 +236,7 @@ export function TemplatesManager({ templates, defaultModality, onChanged, onClos
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <span className="mb-1 block text-xs font-medium text-slate-400">Content</span>
               <ReportEditor
+                key={selection.kind === "existing" ? `existing:${selection.id}` : selection.kind}
                 id="template-content-editor"
                 value={draft.content}
                 onChange={(content) => setDraft((prev) => ({ ...prev, content }))}

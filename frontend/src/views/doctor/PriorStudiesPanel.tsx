@@ -7,15 +7,29 @@ import type { CaseRecord } from "../../types/case";
 
 interface PriorStudiesPanelProps {
   priors: CaseRecord[];
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 /**
  * "Prior Studies" for the open patient: previous scans with a quick report preview and a link that opens the
  * prior study in OHIF in its own tab, so the current viewer and the draft report are left untouched.
  */
-export function PriorStudiesPanel({ priors }: PriorStudiesPanelProps) {
+export function PriorStudiesPanel({ priors, error, onRetry }: PriorStudiesPanelProps) {
   const [open, setOpen] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  if (error && priors.length === 0) {
+    return (
+      <p role="status" className="mt-2 flex items-center gap-2 text-xs text-amber-400">
+        <span>Could not check prior studies ({error}).</span>
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="underline hover:text-amber-300">
+            Retry
+          </button>
+        )}
+      </p>
+    );
+  }
   if (priors.length === 0) return null;
 
   const reported = priors.filter((p) => p.reportText).length;

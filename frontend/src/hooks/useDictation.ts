@@ -90,9 +90,23 @@ export function useDictation({ onFinal, onError, lang = "en-US" }: UseDictationO
     onErrorRef.current = onError;
   });
 
+  function detachHandlers(recognition: SpeechRecognitionLike | null) {
+    if (!recognition) return;
+    recognition.onresult = null;
+    recognition.onerror = null;
+    recognition.onend = null;
+  }
+
   const stop = useCallback(() => {
     wantedRef.current = false;
-    recognitionRef.current?.stop();
+    const current = recognitionRef.current;
+    recognitionRef.current = null;
+    detachHandlers(current);
+    try {
+      current?.stop();
+    } catch {
+      // Ignore if already stopped.
+    }
     setListening(false);
     setInterim("");
   }, []);
@@ -101,12 +115,24 @@ export function useDictation({ onFinal, onError, lang = "en-US" }: UseDictationO
     const Recognition = getRecognitionCtor();
     if (!Recognition || wantedRef.current) return;
 
+    if (recognitionRef.current) {
+      const stale = recognitionRef.current;
+      recognitionRef.current = null;
+      detachHandlers(stale);
+      try {
+        stale.abort();
+      } catch {
+        // Ignore teardown errors on stale session.
+      }
+    }
+
     const recognition = new Recognition();
     recognition.lang = lang;
     recognition.continuous = true;
     recognition.interimResults = true;
 
     recognition.onresult = (e) => {
+      if (!wantedRef.current || recognitionRef.current !== recognition) return;
       let interimText = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const result = e.results[i];
@@ -123,17 +149,21 @@ export function useDictation({ onFinal, onError, lang = "en-US" }: UseDictationO
     };
 
     recognition.onerror = (e) => {
+      if (recognitionRef.current !== recognition) return;
       // "no-speech" and "aborted" are routine (silence / our own stop); onend restarts if still wanted.
       if (!FATAL_ERRORS.has(e.error)) return;
       wantedRef.current = false;
+      recognitionRef.current = null;
+      detachHandlers(recognition);
       setListening(false);
       setInterim("");
       onErrorRef.current?.(ERROR_MESSAGES[e.error] ?? "Dictation stopped unexpectedly.");
     };
 
     recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
       setInterim("");
-      if (wantedRef.current && recognitionRef.current === recognition) {
+      if (wantedRef.current) {
         try {
           recognition.start(); // the browser stops after a pause in speech: keep listening
           return;
@@ -141,7 +171,7 @@ export function useDictation({ onFinal, onError, lang = "en-US" }: UseDictationO
           wantedRef.current = false;
         }
       }
-      if (recognitionRef.current === recognition) recognitionRef.current = null;
+      recognitionRef.current = null;
       setListening(false);
     };
 
@@ -153,6 +183,7 @@ export function useDictation({ onFinal, onError, lang = "en-US" }: UseDictationO
     } catch {
       wantedRef.current = false;
       recognitionRef.current = null;
+      detachHandlers(recognition);
       onErrorRef.current?.("Could not start the microphone.");
     }
   }, [lang]);
@@ -166,8 +197,14 @@ export function useDictation({ onFinal, onError, lang = "en-US" }: UseDictationO
   useEffect(
     () => () => {
       wantedRef.current = false;
-      recognitionRef.current?.abort();
+      const current = recognitionRef.current;
       recognitionRef.current = null;
+      detachHandlers(current);
+      try {
+        current?.abort();
+      } catch {
+        // Ignore teardown errors.
+      }
     },
     [],
   );

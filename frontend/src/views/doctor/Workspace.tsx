@@ -48,6 +48,8 @@ interface WorkspaceProps {
   onCaseUpdated: (updated: CaseRecord) => void;
   /** Reload the template list after the manager / "save as template" changed it. */
   onTemplatesChanged: () => Promise<void>;
+  /** Notifies the parent whether the unlocked draft differs from what was loaded. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** Split-screen reporting workspace: OHIF viewer (left) + report editor (right). */
@@ -59,6 +61,7 @@ export function Workspace({
   onSigned,
   onCaseUpdated,
   onTemplatesChanged,
+  onDirtyChange,
 }: WorkspaceProps) {
   const toast = useToast();
   const confirm = useConfirm();
@@ -67,10 +70,12 @@ export function Workspace({
   // A signed report is locked immediately (the server enforces it too): only addenda can follow.
   const locked = c.lockedAt !== null;
 
-  const [reportText, setReportText] = useState(() => toEditorHtml(c.reportText));
+  const initialReportRef = useRef(toEditorHtml(c.reportText));
+  const [reportText, setReportText] = useState(() => initialReportRef.current);
   // The reporting doctor is the signed-in user (accounting is attributed by this name).
   const [doctorName, setDoctorName] = useState(user.fullName);
   const [submitting, setSubmitting] = useState(false);
+  const signBusyRef = useRef(false);
   const [signatureOpen, setSignatureOpen] = useState(false);
 
   const editorRef = useRef<ReportEditorHandle>(null);
@@ -100,7 +105,7 @@ export function Workspace({
   const reloadViewer = () => setViewerKey((k) => k + 1);
 
   // Earlier studies of the same patient, matched on the server (patient code, or exact name + phone).
-  const { priors } = usePriors(c.id);
+  const { priors, error: priorsError, reload: reloadPriors } = usePriors(c.id);
 
   const dictation = useDictation({
     onFinal: (text) => {
@@ -108,6 +113,37 @@ export function Workspace({
     },
     onError: (message) => toast.error(message),
   });
+  const { stop: stopDictation } = dictation;
+
+  // If another session locks/finalizes this study in the background, stop dictation and display the finalized text.
+  const prevLockedRef = useRef(locked);
+  useEffect(() => {
+    if (locked && !prevLockedRef.current) {
+      stopDictation();
+      const canonical = toEditorHtml(c.reportText);
+      initialReportRef.current = canonical;
+      setReportText(canonical);
+    }
+    prevLockedRef.current = locked;
+  }, [locked, c.reportText, stopDictation]);
+
+  const isDirty = !locked && !submitting && reportText !== initialReportRef.current;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  });
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+  useEffect(() => () => onDirtyChangeRef.current?.(false), []);
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
 
   const hasReportContent = hasVisibleReportText(reportText);
   const canSign = !locked && !submitting && hasReportContent && doctorName.trim() !== "";
@@ -139,7 +175,7 @@ export function Workspace({
   async function handleSaveAsTemplate() {
     const title = newTemplateTitle.trim();
     const content = sanitizeReportHtml(reportText);
-    if (!title || !hasVisibleReportText(content)) return;
+    if (savingTemplate || !title || !hasVisibleReportText(content)) return;
     setSavingTemplate(true);
     try {
       const created = await createTemplate({ title, modality: c.modality, content });
@@ -154,23 +190,27 @@ export function Workspace({
   }
 
   async function handleSign() {
-    if (!canSign) return;
-    dictation.stop();
+    if (!canSign || signBusyRef.current) return;
+    signBusyRef.current = true;
+    stopDictation();
     // Signing is final: the text locks immediately and can only be extended by addenda.
-    const ok = await confirm({
-      title: "Finalize report?",
-      message: "The report will be locked. Later changes can only be added as an addendum.",
-      confirmLabel: "Finalize",
-    });
-    if (!ok) return;
-    setSubmitting(true);
     try {
+      const ok = await confirm({
+        title: "Finalize report?",
+        message: "The report will be locked. Later changes can only be added as an addendum.",
+        confirmLabel: "Finalize",
+      });
+      if (!ok) return;
+      setSubmitting(true);
       const updated = await signReport(c.id, sanitizeReportHtml(reportText), doctorName.trim());
+      initialReportRef.current = toEditorHtml(updated.reportText);
       toast.success(`Report finalized: ${c.patientName}`);
       onSigned(updated);
     } catch (err) {
       toast.error(getErrorMessage(err));
       setSubmitting(false);
+    } finally {
+      signBusyRef.current = false;
     }
   }
 
@@ -472,7 +512,7 @@ export function Workspace({
                 Referring Physician: <span className="text-slate-400">{c.referringDoctor}</span>
               </p>
             )}
-            <PriorStudiesPanel priors={priors} />
+            <PriorStudiesPanel priors={priors} error={priorsError} onRetry={reloadPriors} />
             {c.clinicalNotes && (
               <p className="mt-2 max-h-20 overflow-y-auto rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[13px] leading-relaxed text-slate-300">
                 <span className="mr-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">

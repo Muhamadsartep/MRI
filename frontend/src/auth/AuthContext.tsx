@@ -14,6 +14,8 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   /** Re-reads the signed-in user (e.g. after the signature image changed). Failures are ignored. */
   refreshUser: () => Promise<void>;
+  /** Synchronously syncs the signed-in user's signatureUrl after upload/delete. */
+  updateSignatureUrl: (signatureUrl: string | null) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -94,9 +96,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const updateSignatureUrl = useCallback((signatureUrl: string | null) => {
+    setUser((prev) => (prev ? { ...prev, signatureUrl } : prev));
+  }, []);
+
   const value = useMemo(
-    () => ({ user, loading, sessionError, retrySession, login, logout, refreshUser }),
-    [user, loading, sessionError, retrySession, login, logout, refreshUser],
+    () => ({ user, loading, sessionError, retrySession, login, logout, refreshUser, updateSignatureUrl }),
+    [user, loading, sessionError, retrySession, login, logout, refreshUser, updateSignatureUrl],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
